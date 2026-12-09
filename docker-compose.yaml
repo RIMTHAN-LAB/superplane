@@ -15,17 +15,45 @@ services:
       - -c
       - |
         set -eu
-        mkdir -p /blobs /logs /oidc-keys
+        mkdir -p /blobs /logs /oidc-keys /fleet-config
         if [ -z "$$(ls -A /oidc-keys 2>/dev/null)" ]; then
           apk add --no-cache openssl >/dev/null
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "/oidc-keys/$$(date -u +%s).pem"
         fi
+        cat > /fleet-config/fleet-manager.yaml <<'EOF'
+        id: coolify-vm
+        superplaneUrl: http://app:8000
+        reconciliation:
+          pollTimeout: 30s
+          errorRetryInterval: 10s
+        http:
+          requestTimeout: 60s
+        fleets:
+          - id: e1-large-amd64
+            provider: docker
+            runnerVersion: v0.3.0
+            warmCapacity: 1
+            maxCapacity: 5
+            spec:
+              operatingSystem: linux
+              architecture: amd64
+              cpuMillicores: 2000
+              memoryMb: 8192
+              diskGb: 30
+              capabilities: []
+            docker:
+              image: ghcr.io/superplanehq/runner:v0.3.0
+              architecture: amd64
+              runnerApiUrl: http://app:8000
+              network: superplane-internal
+        EOF
         chown -R 65534:65534 /blobs /logs /oidc-keys
-        chmod 644 /oidc-keys/*.pem
+        chmod 644 /oidc-keys/*.pem /fleet-config/fleet-manager.yaml
     volumes:
       - blob-data:/blobs
       - runner-active-logs:/logs
       - oidc-keys:/oidc-keys
+      - fleet-manager-config:/fleet-config
     networks:
       - superplane-internal
 
@@ -185,7 +213,7 @@ services:
       FLEET_MANAGER_API_TOKEN: ${FLEET_MANAGER_API_TOKEN}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./deploy/coolify/fleet-manager.yaml:/etc/superplane/fleet-manager.yaml:ro
+      - fleet-manager-config:/etc/superplane:ro
     networks:
       - superplane-internal
 
@@ -195,6 +223,7 @@ volumes:
   blob-data:
   runner-active-logs:
   oidc-keys:
+  fleet-manager-config:
 
 networks:
   superplane-internal:
