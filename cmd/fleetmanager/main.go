@@ -20,6 +20,8 @@ import (
 	"github.com/superplanehq/superplane/pkg/fleets/provider"
 	awsprovider "github.com/superplanehq/superplane/pkg/fleets/provider/aws"
 	azureprovider "github.com/superplanehq/superplane/pkg/fleets/provider/azure"
+	cubeprovider "github.com/superplanehq/superplane/pkg/fleets/provider/cube"
+	daytonaprovider "github.com/superplanehq/superplane/pkg/fleets/provider/daytona"
 	dockerprovider "github.com/superplanehq/superplane/pkg/fleets/provider/docker"
 	gcpprovider "github.com/superplanehq/superplane/pkg/fleets/provider/gcp"
 	"github.com/superplanehq/superplane/pkg/fleets/reconcile"
@@ -313,6 +315,17 @@ func buildProvider(
 			Labels:              fleet.GCP.Labels,
 		}, log)
 		return resourceProvider, releaseArtifactResolver, fleet.GCP.Architecture, err
+	case fleetconfig.ProviderDaytona:
+		resourceProvider, err := daytonaprovider.New(daytonaprovider.Config{
+			APIURL:          os.Getenv("DAYTONA_V2_API_URL"),
+			APIKey:          os.Getenv("DAYTONA_API_KEY"),
+			FleetManagerID:  fleetManagerID,
+			ImageID:         fleet.Daytona.ImageID,
+			Architecture:    fleet.Daytona.Architecture,
+			Region:          fleet.Daytona.Region,
+			LifetimeSeconds: fleet.Daytona.LifetimeSeconds,
+		}, &http.Client{Timeout: manager.RequestTimeout()})
+		return resourceProvider, emptyArtifactResolver{}, fleet.Daytona.Architecture, err
 	case fleetconfig.ProviderDocker:
 		resourceProvider, err := dockerprovider.New(dockerprovider.Config{
 			FleetManagerID: fleetManagerID,
@@ -327,6 +340,19 @@ func buildProvider(
 		}, log)
 		return resourceProvider, emptyArtifactResolver{},
 			fleet.Docker.Architecture, err
+	case fleetconfig.ProviderCube:
+		resourceProvider, err := cubeprovider.New(cubeprovider.Config{
+			APIURL:         fleet.Cube.APIURL,
+			APIKey:         os.Getenv("CUBE_API_KEY"),
+			ProxyNodeIP:    fleet.Cube.ProxyNodeIP,
+			ProxyPort:      fleet.Cube.ProxyPort,
+			RequestTimeout: manager.RequestTimeout(),
+			FleetManagerID: fleetManagerID,
+			TemplateID:     fleet.Cube.TemplateID,
+			RunnerAPIURL:   fleet.Cube.RunnerAPIURL,
+			AllowOut:       fleet.Cube.AllowOut,
+		})
+		return resourceProvider, emptyArtifactResolver{}, fleet.Cube.Architecture, err
 	default:
 		return nil, nil, "", fmt.Errorf("unknown provider %q", fleet.Provider)
 	}
