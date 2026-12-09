@@ -112,6 +112,14 @@ COPY protos /app/protos
 COPY api/swagger /app/api/swagger
 COPY rbac /app/rbac
 COPY templates /app/templates
+COPY scripts /app/scripts
+COPY Makefile /app/Makefile
+RUN if [ ! -d /app/pkg/protos ] || [ ! -f /app/api/swagger/superplane.swagger.json ]; then \
+      eval "$(printf 'print-proto-vars:\n\t@printf "MODULES='\''%%s'\''\\nREST_API_MODULES='\''%%s'\''\\n" "$(MODULES)" "$(REST_API_MODULES)"\n' | make --no-print-directory -f /app/Makefile -f - print-proto-vars)" && \
+      bash /app/scripts/protoc.sh "${MODULES}" && \
+      bash /app/scripts/protoc_gateway.sh "${REST_API_MODULES}" && \
+      bash /app/scripts/protoc_openapi_spec.sh "${REST_API_MODULES}"; \
+    fi
 ENV GOMODCACHE=/go/pkg/mod
 ENV GOCACHE=/go/go-build-cache
 RUN --mount=from=ci-go-mod,target=/mnt/ci-go-mod \
@@ -130,6 +138,9 @@ RUN if [ "$FRONTEND_PREBUILT" = "1" ]; then \
       echo "Using prebuilt frontend assets from build context"; \
     else \
       npm install && \
+      if [ ! -d src/api-client ]; then \
+        npm -s run generate:api; \
+      fi && \
       if [ -n "$VITE_ASSET_BASE_URL" ]; then \
         NODE_OPTIONS=--max-old-space-size=4096 VITE_BASE_URL=$BASE_URL VITE_ASSET_BASE_URL=$VITE_ASSET_BASE_URL npm run build; \
       else \
