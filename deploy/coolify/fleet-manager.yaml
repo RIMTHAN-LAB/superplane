@@ -1,0 +1,25 @@
+id: coolify-vm
+superplaneUrl: http://app:8000
+reconciliation:
+  pollTimeout: 30s
+  errorRetryInterval: 10s
+http:
+  requestTimeout: 60s
+fleets:
+  - id: e1-large-amd64
+    provider: docker
+    runnerVersion: v0.3.0
+    warmCapacity: 1
+    maxCapacity: 5
+    spec:
+      operatingSystem: linux
+      architecture: amd64
+      cpuMillicores: 2000
+      memoryMb: 8192
+      diskGb: 30
+      capabilities: []
+    docker:
+      image: ghcr.io/superplanehq/runner:v0.3.0
+      architecture: amd64
+      runnerApiUrl: http://app:8000
+      network: superplane-internal

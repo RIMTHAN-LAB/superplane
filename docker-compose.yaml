@@ -1,0 +1,201 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  prepare-volumes:
+    image: alpine:3.21
+    logging: *default-logging
+    user: "0:0"
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /blobs /logs /oidc-keys
+        if [ -z "$$(ls -A /oidc-keys 2>/dev/null)" ]; then
+          apk add --no-cache openssl >/dev/null
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "/oidc-keys/$$(date -u +%s).pem"
+        fi
+        chown -R 65534:65534 /blobs /logs /oidc-keys
+        chmod 644 /oidc-keys/*.pem
+    volumes:
+      - blob-data:/blobs
+      - runner-active-logs:/logs
+      - oidc-keys:/oidc-keys
+    networks:
+      - superplane-internal
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    logging: *default-logging
+    restart: always
+    depends_on:
+      prepare-volumes:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    expose:
+      - "8000"
+    environment:
+      APP_ENV: production
+      APPLICATION_NAME: superplane
+      SUPERPLANE_VERSION: ${SUPERPLANE_VERSION:-fork}
+      SUPERPLANE_DOMAIN: ${SUPERPLANE_DOMAIN:-superplane.rimthan.army}
+      BASE_URL: ${BASE_URL:-https://superplane.rimthan.army}
+      WEBHOOKS_BASE_URL: ${WEBHOOKS_BASE_URL:-https://superplane.rimthan.army}
+      PUBLIC_API_BASE_PATH: /api/v1
+      WEB_BASE_PATH: ""
+      REDIRECT_HTTP_REQUESTS: "yes"
+
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: superplane
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB_SSL: "false"
+
+      RABBITMQ_URL: amqp://superplane:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+
+      BLOB_STORAGE_PROVIDER: filesystem
+      BLOB_STORAGE_LOCAL_PATH: /var/lib/superplane/blobs
+      BLOB_STORAGE_SIGNING_KEY: ${BLOB_STORAGE_SIGNING_KEY}
+
+      SWAGGER_BASE_PATH: /app/api/swagger
+      RBAC_MODEL_PATH: /app/rbac/rbac_model.conf
+      RBAC_ORG_POLICY_PATH: /app/rbac/rbac_org_policy.csv
+      TEMPLATE_DIR: /app/templates
+
+      ENCRYPTION_MASTER_KEYS: ${ENCRYPTION_MASTER_KEYS}
+      JWT_SECRET: ${JWT_SECRET}
+      OIDC_KEYS_PATH: /app/oidc-keys
+      FLEET_MANAGER_API_TOKEN: ${FLEET_MANAGER_API_TOKEN}
+
+      OWNER_SETUP_ENABLED: ${OWNER_SETUP_ENABLED:-yes}
+      BLOCK_SIGNUP: ${BLOCK_SIGNUP:-yes}
+      ENABLE_PASSWORD_LOGIN: ${ENABLE_PASSWORD_LOGIN:-yes}
+
+      START_PUBLIC_API: "yes"
+      START_WEB_SERVER: "yes"
+      START_EVENT_DISTRIBUTER: "yes"
+      START_CONSUMERS: "yes"
+      START_EVENT_ROUTER: "yes"
+      START_RUN_FINALIZER: "yes"
+      START_RUN_INITIALIZER: "yes"
+      START_NODE_EXECUTOR: "yes"
+      START_EXECUTION_TERMINATOR: "yes"
+      START_NODE_QUEUE_WORKER: "yes"
+      START_NODE_REQUEST_WORKER: "yes"
+      START_APP_MESSAGE_WORKER: "yes"
+      START_INTEGRATION_REQUEST_WORKER: "yes"
+      START_WEBHOOK_PROVISIONER: "yes"
+      START_WEBHOOK_CLEANUP_WORKER: "yes"
+      START_INTEGRATION_CLEANUP_WORKER: "yes"
+      START_CANVAS_CLEANUP_WORKER: "yes"
+      START_NODE_REQUEST_CLEANUP_WORKER: "yes"
+      START_ORGANIZATION_CLEANUP_WORKER: "yes"
+      START_FACTORY_CLEANUP_WORKER: "yes"
+      START_FILE_CLEANUP_WORKER: "yes"
+      START_FACTORY_VELOCITY_SYNC_WORKER: "yes"
+      START_PRICE_BOOK_SYNC_WORKER: "yes"
+      START_SEAT_RENEWAL_SYNC_WORKER: "yes"
+      START_PLANNING_SESSION_CLEANUP_WORKER: "yes"
+      START_EVENT_RETENTION_WORKER: "yes"
+      START_VCS_PROVIDER_CATALOG_WORKER: "yes"
+      START_RUNNER_API: "yes"
+      START_RUNNER_LOG_COMPACTOR: "yes"
+      START_RUNNER_CLEANUP_WORKER: "yes"
+      START_RUNNER_TASK_SCHEDULER: "yes"
+      RUNNER_ACTIVE_LOG_FS_PATH: /var/lib/superplane/runner-active-logs
+      RUNNER_STABLE_VERSION: v0.3.0
+      SUPERPLANE_RUNNER_MAX_CAPACITY: ${SUPERPLANE_RUNNER_MAX_CAPACITY:-5}
+      SUPERPLANE_RUNNER_WARM_CAPACITY: ${SUPERPLANE_RUNNER_WARM_CAPACITY:-1}
+
+      SUPERPLANE_BEACON_ENABLED: "no"
+      SUPERPLANE_INSTALLATION_TYPE: single-host
+      SUPERPLANE_BILLING_ENABLED: "no"
+      OTEL_ENABLED: "no"
+    volumes:
+      - oidc-keys:/app/oidc-keys
+      - blob-data:/var/lib/superplane/blobs
+      - runner-active-logs:/var/lib/superplane/runner-active-logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 90s
+    networks:
+      - superplane-internal
+
+  db:
+    image: postgres:17.5
+    logging: *default-logging
+    restart: always
+    environment:
+      POSTGRES_DB: superplane
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - superplane-internal
+
+  rabbitmq:
+    image: rabbitmq:3.8.17-management-alpine
+    logging: *default-logging
+    hostname: rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: superplane
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - superplane-internal
+
+  fleet-manager:
+    image: ghcr.io/superplanehq/fleet-manager:v0.2.0-docker
+    logging: *default-logging
+    restart: always
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      INSTALLATION_ADMIN_TOKEN: ${FLEET_MANAGER_API_TOKEN}
+      FLEET_MANAGER_API_TOKEN: ${FLEET_MANAGER_API_TOKEN}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./deploy/coolify/fleet-manager.yaml:/etc/superplane/fleet-manager.yaml:ro
+    networks:
+      - superplane-internal
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  blob-data:
+  runner-active-logs:
+  oidc-keys:
+
+networks:
+  superplane-internal:
+    name: superplane-internal
