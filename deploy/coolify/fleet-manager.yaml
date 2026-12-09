@@ -7,7 +7,7 @@ http:
   requestTimeout: 60s
 fleets:
   - id: e1-large-amd64
-    provider: docker
+    provider: cube
     runnerVersion: v0.3.0
     warmCapacity: 1
     maxCapacity: 5
@@ -18,8 +18,10 @@ fleets:
       memoryMb: 8192
       diskGb: 30
       capabilities: []
-    docker:
-      image: ghcr.io/superplanehq/runner:v0.3.0
+    cube:
+      apiUrl: http://172.20.80.30:13000
+      templateId: tpl-c16df234cd7f428284239e07
       architecture: amd64
-      runnerApiUrl: http://app:8000
-      network: superplane-internal
+      runnerApiUrl: https://superplane.rimthan.army
+      proxyNodeIp: 172.20.80.30
+      proxyPort: 18080
