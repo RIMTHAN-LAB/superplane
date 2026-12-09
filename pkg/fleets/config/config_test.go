@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -92,6 +93,43 @@ func TestLoadDaytonaFleetWithImageAndExplicitLifetime(t *testing.T) {
 	noLifetime := strings.Replace(body, "7200", "0", 1)
 	if _, err := Load(writeConfig(t, noLifetime)); err == nil || !strings.Contains(err.Error(), "daytona.lifetimeSeconds") {
 		t.Fatalf("expected invalid Daytona lifetime, got %v", err)
+	}
+}
+
+func TestLoadCubeFleetNormalizesSettings(t *testing.T) {
+	body := `{
+		"id": "manager",
+		"superplaneUrl": "https://superplane.example",
+		"installationAdminToken": "token",
+		"fleets": [{
+			"id": "microvm",
+			"provider": "cube",
+			"cube": {
+				"apiUrl": "http://cube.internal:3000/",
+				"templateId": "tpl-runner",
+				"architecture": "AMD64",
+				"runnerApiUrl": "https://superplane.example/",
+				"proxyNodeIp": "10.0.0.5",
+				"proxyPort": 8080,
+				"allowOut": ["superplane.example", " "]
+			}
+		}]
+	}`
+	config, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.Fleets[0].Cube; !reflect.DeepEqual(got, Cube{
+		APIURL: "http://cube.internal:3000", TemplateID: "tpl-runner", Architecture: "amd64",
+		RunnerAPIURL: "https://superplane.example", ProxyNodeIP: "10.0.0.5", ProxyPort: 8080,
+		AllowOut: []string{"superplane.example"},
+	}) {
+		t.Fatalf("Cube config = %+v", got)
+	}
+
+	noTemplate := strings.Replace(body, `"tpl-runner"`, `""`, 1)
+	if _, err := Load(writeConfig(t, noTemplate)); err == nil || !strings.Contains(err.Error(), "cube.templateId") {
+		t.Fatalf("expected missing Cube template, got %v", err)
 	}
 }
 

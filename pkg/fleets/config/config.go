@@ -33,6 +33,7 @@ const (
 
 	ProviderAWS     = "aws"
 	ProviderAzure   = "azure"
+	ProviderCube    = "cube"
 	ProviderDaytona = "daytona"
 	ProviderDocker  = "docker"
 	ProviderGCP     = "gcp"
@@ -97,6 +98,7 @@ type Fleet struct {
 	GCP           GCP       `json:"gcp"`
 	Docker        Docker    `json:"docker"`
 	Daytona       Daytona   `json:"daytona"`
+	Cube          Cube      `json:"cube"`
 }
 
 type FleetSpec struct {
@@ -177,6 +179,16 @@ type Daytona struct {
 	Architecture    string `json:"architecture"`
 	Region          string `json:"region"`
 	LifetimeSeconds int    `json:"lifetimeSeconds"`
+}
+
+type Cube struct {
+	APIURL       string   `json:"apiUrl"`
+	TemplateID   string   `json:"templateId"`
+	Architecture string   `json:"architecture"`
+	RunnerAPIURL string   `json:"runnerApiUrl"`
+	ProxyNodeIP  string   `json:"proxyNodeIp"`
+	ProxyPort    int      `json:"proxyPort"`
+	AllowOut     []string `json:"allowOut"`
 }
 
 func Load(path string) (*Config, error) {
@@ -329,6 +341,12 @@ func (c *Config) applyDefaults() {
 		fleet.Docker.Volumes = nonEmpty(fleet.Docker.Volumes)
 		fleet.Docker.ExtraHosts = nonEmpty(fleet.Docker.ExtraHosts)
 		fleet.Docker.User = strings.TrimSpace(fleet.Docker.User)
+		fleet.Cube.APIURL = strings.TrimRight(strings.TrimSpace(fleet.Cube.APIURL), "/")
+		fleet.Cube.TemplateID = strings.TrimSpace(fleet.Cube.TemplateID)
+		fleet.Cube.Architecture = strings.ToLower(strings.TrimSpace(fleet.Cube.Architecture))
+		fleet.Cube.RunnerAPIURL = strings.TrimRight(strings.TrimSpace(fleet.Cube.RunnerAPIURL), "/")
+		fleet.Cube.ProxyNodeIP = strings.TrimSpace(fleet.Cube.ProxyNodeIP)
+		fleet.Cube.AllowOut = nonEmpty(fleet.Cube.AllowOut)
 	}
 }
 
@@ -415,7 +433,8 @@ func (c *Config) validate() error {
 			fleet.Provider != ProviderAzure &&
 			fleet.Provider != ProviderDaytona &&
 			fleet.Provider != ProviderGCP &&
-			fleet.Provider != ProviderDocker:
+			fleet.Provider != ProviderDocker &&
+			fleet.Provider != ProviderCube:
 			return fmt.Errorf("%s.provider is invalid", prefix)
 		case fleet.Provider == ProviderDaytona:
 			switch {
@@ -431,6 +450,17 @@ func (c *Config) validate() error {
 		case fleet.Provider == ProviderGCP:
 			if err := fleet.validateGCP(prefix); err != nil {
 				return err
+			}
+		case fleet.Provider == ProviderCube:
+			switch {
+			case fleet.Cube.APIURL == "":
+				return fmt.Errorf("%s.cube.apiUrl is required", prefix)
+			case fleet.Cube.TemplateID == "":
+				return fmt.Errorf("%s.cube.templateId is required", prefix)
+			case fleet.Cube.Architecture != "amd64" && fleet.Cube.Architecture != "arm64":
+				return fmt.Errorf("%s.cube.architecture must be amd64 or arm64", prefix)
+			case fleet.Cube.ProxyPort < 0 || fleet.Cube.ProxyPort > 65535:
+				return fmt.Errorf("%s.cube.proxyPort must be between 0 and 65535", prefix)
 			}
 		case fleet.Provider == ProviderDocker &&
 			fleet.Docker.Image == "":

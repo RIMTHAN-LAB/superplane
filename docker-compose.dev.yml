@@ -276,6 +276,7 @@ services:
       dockerfile: release/fleet-manager/Dockerfile
       target: local
     environment:
+      CUBE_API_KEY: ${CUBE_API_KEY:-}
       DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
       DAYTONA_V2_API_URL: ${DAYTONA_V2_API_URL:-}
       FLEET_MANAGER_CONFIG: ${FLEET_MANAGER_CONFIG:-}
