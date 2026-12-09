@@ -1,8 +1,8 @@
 # Fleet Manager
 
 This process reconciles SuperPlane runner demand with configured infrastructure
-providers. A fleet can use AWS, Azure, GCP, Docker, or Daytona. One Fleet
-Manager manages installation fleets or fleets in one organization.
+providers. A fleet can use AWS, Azure, GCP, Docker, Daytona, or Cube. One
+Fleet Manager manages installation fleets or fleets in one organization.
 It cannot mix these scopes.
 
 Omit the top-level `organization` to manage installation fleets. Set it to an
@@ -313,6 +313,61 @@ Daytona v2 API endpoint other than `https://api.daytona.com`.
 
 Queue a host-mode task on the fleet. Confirm that the runner registers, the
 task returns logs and a result, and Daytona removes the sandbox afterward.
+
+### Cube fleets
+
+Fleet Manager creates one CubeSandbox microVM per runner. A Cube sandbox
+restores from a template snapshot, so the template cannot get runner values at
+boot. After it creates the sandbox, Fleet Manager starts the runner through
+envd. It sends the registration token as a process environment variable.
+Fleet Manager deletes the sandbox when the runner does not start.
+
+Create the Cube template from a pinned SuperPlane runner image. Cube needs a
+single-platform image manifest. Set the template command to `sleep infinity`.
+The runner binary version must match the fleet's `runnerVersion`.
+
+```yaml
+fleets:
+  - id: microvm-amd64
+    runnerVersion: v1.2.3
+    provider: cube
+    warmCapacity: 0
+    maxCapacity: 1
+    spec:
+      operatingSystem: linux
+      architecture: amd64
+      cpuMillicores: 2000
+      memoryMb: 4096
+      diskGb: 10
+      capabilities: []
+    cube:
+      apiUrl: http://10.0.0.10:3000
+      templateId: tpl-superplane-runner
+      architecture: amd64
+      proxyNodeIp: 10.0.0.10
+      proxyPort: 80
+      allowOut:
+        - superplane.example.com
+```
+
+| Field | Behavior |
+| --- | --- |
+| `cube.apiUrl` | CubeAPI base URL. |
+| `cube.templateId` | Template for runner sandboxes. CPU and memory come from the template. |
+| `cube.architecture` | Architecture of the template image: `amd64` or `arm64`. |
+| `cube.runnerApiUrl` | Optional SuperPlane URL for the runner when the default URL is not reachable from the microVM. |
+| `cube.proxyNodeIp`, `cube.proxyPort` | CubeProxy address that Fleet Manager uses to reach envd. The port is 80 by default. |
+| `cube.allowOut` | Optional egress allow list of hosts and CIDRs. When it is set, the sandbox cannot reach other addresses. |
+
+Match the fleet spec to the template resources. Fleet Manager creates each
+sandbox without an idle timeout and deletes it when the runner is done.
+The runner writes its output to `/var/log/superplane-runner.log` in the sandbox.
+
+Set `CUBE_API_KEY` only on the Fleet Manager process when CubeAPI requires a
+key. Fleet Manager sends it as a bearer token to `cube.apiUrl` only.
+
+Queue a host-mode task on the fleet. Confirm that the runner registers, the
+task returns logs and a result, and Cube removes the sandbox afterward.
 
 ### Runner registration and capacity
 
