@@ -1,0 +1,60 @@
+# Light CI for the Rimthan fork. Upstream CI (Semaphore) does not run here.
+# Job names are used by the SuperPlane "PR checks" automation and branch protection.
+name: Rimthan CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rimthan-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: rimthan-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: gofmt changed Go files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || ! git cat-file -e "$BASE_SHA" 2>/dev/null; then
+            BASE_SHA=$(git rev-parse HEAD~1)
+          fi
+          files=$(git diff --name-only --diff-filter=ACMR "$BASE_SHA" HEAD -- '*.go' | grep -v '\.pb\.go$' || true)
+          if [ -z "$files" ]; then echo "No changed Go files."; exit 0; fi
+          bad=$(gofmt -l $files)
+          if [ -n "$bad" ]; then
+            echo "::error::These files need gofmt:"; echo "$bad"; gofmt -d $bad; exit 1
+          fi
+          echo "gofmt OK"
+
+  build:
+    name: rimthan-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build production image (same Dockerfile as Coolify)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runner
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

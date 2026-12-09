@@ -1,0 +1,94 @@
+# Rimthan SuperPlane workspace (NEWWO) config.
+# Synced by SuperPlane config sync from main. Edit here, not in the UI.
+# Kept separate from upstream super.yml to avoid merge conflicts with superplanehq/superplane.
+apiVersion: v2
+kind: Factory
+name: New workspace
+stages:
+  - id: backlog
+    name: Backlog
+    auto_advance: true
+    automations:
+      - id: backlog
+        name: Backlog
+        uses: '@superplane/task-analysis'
+      - id: jira-issues
+        name: Jira issues
+        uses: '@superplane/intake/jira-issues'
+        binding:
+          resource_id: SP
+        with:
+          intake:
+            jira_completion_column: Done
+            labels:
+              - superplane
+  - id: implement
+    name: Implement
+    run: implement
+    auto_advance: true
+    automations:
+      - id: implement
+        name: Implement
+        uses: '@superplane/implement'
+        with:
+          agent:
+            additional_instructions: |
+              Keep the change small and focused on the task; aim to finish within 15 minutes.
+              Do not run the full test suite. Run only the tests and checks for the packages you touched (for Go: gofmt and go vet/test on those packages when possible).
+              Always open a ready-for-review pull request, never a draft.
+              Use Conventional Commits messages and sign off every commit (git commit -s, adding a Signed-off-by line).
+              Do not change CI workflows, .superplane/ config, Dockerfile or deployment files unless the task explicitly asks for it.
+            model: gpt-6.2-sol
+  - id: verify
+    name: Verify
+    auto_advance: false
+    automations:
+      - id: address-pr-feedback
+        name: Address PR feedback
+        uses: '@superplane/pr-discussion'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          pr_feedback:
+            address_all_bots: true
+      - id: merge-confidence
+        name: Merge confidence
+        uses: '@superplane/merge-confidence'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          template:
+            publish_pr_check: true
+            results_comment: true
+      - id: pr-checks
+        name: PR checks
+        uses: '@superplane/pr-checks'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          pr_feedback:
+            check_names:
+              - rimthan-build
+              - rimthan-lint
+      - id: review-request
+        name: Review request
+        uses: '@superplane/review-request'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          template:
+            fallback_reviewer: lebryk
+            merge_confidence:
+              automation: merge-confidence
+              stage: verify
+            publish_pr_check: true
+            publish_review_findings: true
+            review_findings_body: false
+            review_findings_comment: true
+  - id: done
+    name: Done
+    auto_advance: true
+    automations:
+      - id: pr-closure
+        name: PR Closure
+        uses: '@superplane/pr-closure'
