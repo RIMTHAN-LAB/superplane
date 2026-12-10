@@ -96,6 +96,49 @@ func TestRunnerListsSavedTaskOrigins(t *testing.T) {
 	}
 }
 
+func TestScheduleTriggerGrantsRunnerTokenToItsRunner(t *testing.T) {
+	r := support.Setup(t)
+	t.Setenv("JWT_SECRET", "test")
+	db := database.DB(t.Context())
+	factory, err := models.CreateFactory(db, r.Organization.ID, support.RandomName("factory"), "", "")
+	require.NoError(t, err)
+	canvas, _ := support.CreateCanvas(t, r.Organization.ID, r.User, []models.CanvasNode{
+		{NodeID: "schedule", Name: "Schedule", Type: models.NodeTypeTrigger},
+		{NodeID: "decoy", Name: "Decoy", Type: models.NodeTypeComponent},
+		{NodeID: "agent", Name: "Run automation", Type: models.NodeTypeComponent},
+	}, nil)
+	require.NoError(t, db.Model(canvas).Update("factory_id", factory.ID).Error)
+	scheduled := datatypes.NewJSONType(map[string]any{
+		models.FactoryAppTemplateMetadataKey: map[string]any{
+			"id":        models.FactoryAppTemplateCustomAutomationID,
+			"startMode": "scheduled",
+		},
+	})
+	for _, nodeID := range []string{"schedule", "decoy"} {
+		node, err := models.FindCanvasNode(db, canvas.ID, nodeID)
+		require.NoError(t, err)
+		node.Metadata = scheduled
+		require.NoError(t, db.Save(node).Error)
+	}
+	event := support.EmitCanvasEventForNode(t, canvas.ID, "schedule", "default", nil)
+	run, err := models.FindOrCreateCanvasRunForRootEventInTransaction(db, event)
+	require.NoError(t, err)
+	execution := createExecutionForCanvasRun(t, run, event.ID, "agent")
+	ctx := core.ExecutionContext{
+		ID: execution.ID, RunID: run.ID, WorkflowID: canvas.ID.String(),
+		OrganizationID: r.Organization.ID.String(), NodeID: "agent", BaseURL: "http://app.test",
+	}
+
+	assert.Empty(t, runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60)), "no source node")
+	ctx.SourceNodeID = "decoy"
+	assert.Empty(t, runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60)), "source is not a trigger")
+	ctx.SourceNodeID = "schedule"
+	token := runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60))
+	require.NotEmpty(t, token)
+	server := newRunnerArtifactTestServer(t, r, jwt.NewSigner("test"))
+	assert.Equal(t, []string{"list_tasks", "get_task", "create_task", "import_pull_request", "move_task", "attach_task"}, listRunnerTools(t, server, token))
+}
+
 func TestScheduleAutomationCreatesATaskWithoutAnExistingTask(t *testing.T) {
 	r := support.Setup(t)
 	t.Setenv("JWT_SECRET", "test")
