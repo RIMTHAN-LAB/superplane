@@ -20,7 +20,7 @@ triggers:
   # "call create_task" hint. Proposals reach SELF through Jira, not through this run.
   - uses: schedule
     config:
-      cron: "30 22 10 12 *" # TEMP re-test of fresh-evidence rules (10 Dec 22:30 UTC+1); final: "0 7 * * 1,4"
+      cron: "0 7 * * 1,4" # Mon and Thu 07:00 UTC+1
       timezone: "1"
 steps:
   - name: Collect
