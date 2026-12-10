@@ -51,6 +51,9 @@ type intakeAgent struct {
 	Model          string
 	LLMProvider    string
 	RequestedModel *string
+	// RequestedHarness is set only when the automation selects a harness other
+	// than the workspace agent.
+	RequestedHarness string
 }
 
 func (a *intakeAgent) component() string {
@@ -379,6 +382,9 @@ func (a *intakeAgent) applyLLMProvider(configuration map[string]any) {
 	}
 	if a.RequestedModel != nil {
 		configuration[models.AutomationRequestedModelKey] = *a.RequestedModel
+	}
+	if a.RequestedHarness != "" {
+		configuration[models.AutomationRequestedHarnessKey] = a.RequestedHarness
 	}
 	if a.LLMProvider == models.UsageProviderCustom {
 		configuration["llmProvider"] = models.UsageProviderCustom

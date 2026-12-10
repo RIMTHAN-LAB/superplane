@@ -36,8 +36,35 @@ func configuredAutomationAgent(tx *gorm.DB, factory *models.Factory, live *model
 	return current
 }
 
+const automationHarnessUnavailable = "Connect a ready integration for this harness, or remove harness to use the workspace agent."
+
+// harnessAutomationAgent returns the agent for a harness other than the
+// workspace agent. A nil agent means no ready connection supports it.
+func harnessAutomationAgent(tx *gorm.DB, organizationID uuid.UUID, harness string) (*intakeAgent, error) {
+	component := automationHarnesses[automationspec.Harness(harness)]
+	provider, ok := runnerComponentProvider(component)
+	if !ok {
+		return nil, nil
+	}
+	connection, err := models.FindReadyBYOKIntegration(tx, organizationID, provider)
+	if err != nil || connection == nil {
+		return nil, err
+	}
+	agent := intakeAgentFromIntegration(connection)
+	if agent == nil || agent.Component != component {
+		return nil, nil
+	}
+	agent.RequestedHarness = harness
+	return agent, nil
+}
+
 func resolveAutomationAgent(tx *gorm.DB, factory *models.Factory, source *automationspec.Document, live *models.CanvasVersion, callerID uuid.UUID) (*intakeAgent, error) {
+	settings := source.Agent
 	agent := configuredAutomationAgent(tx, factory, live)
+	if agent != nil && agent.RequestedHarness != "" && (settings == nil || string(settings.Harness) != agent.RequestedHarness) {
+		// Another harness, or none, replaces the saved selection.
+		agent = resolveIntakeAgent(tx, factory)
+	}
 	if agent == nil && source.Agent != nil && source.Agent.Model != "" && factory.OnboardingConfigValue().AgentHarness == models.FactoryOnboardingAgentHarnessSuperPlane {
 		agent = &intakeAgent{Component: models.SuperPlaneRunnerComponent}
 	}
@@ -51,10 +78,19 @@ func resolveAutomationAgent(tx *gorm.DB, factory *models.Factory, source *automa
 	if err != nil {
 		return nil, err
 	}
-	settings := source.Agent
 	if settings != nil {
 		if settings.Harness != "" && settings.Harness != configured.Harness {
-			return nil, source.Diagnostic("agent.harness", "Use the configured agent. Change the model source in workspace settings.")
+			agent, err = harnessAutomationAgent(tx, factory.OrganizationID, string(settings.Harness))
+			if err != nil {
+				return nil, err
+			}
+			if agent == nil {
+				return nil, source.Diagnostic("agent.harness", automationHarnessUnavailable)
+			}
+			configured, err = automationAgentDefinition(agent)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if settings.Credentials != nil && (configured.Credentials == nil || *settings.Credentials != *configured.Credentials) {
 			return nil, source.Diagnostic("agent.credentials", "Use the configured credentials. Change the model source in workspace settings.")

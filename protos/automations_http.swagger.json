@@ -174,7 +174,7 @@
           "type": "object",
           "description": "Choose a model from the configured source. New automations use the workspace source. Existing automations use their current source.",
           "properties": {
-            "harness": { "type": "string", "enum": ["superplane", "claude-code", "codex", "openrouter"], "description": "If specified, the harness must match the configured agent." },
+            "harness": { "type": "string", "enum": ["superplane", "claude-code", "codex", "openrouter"], "description": "Omit this field to use the configured agent. Another claude-code, codex, or openrouter harness uses a ready integration for its provider." },
             "model": { "type": "string", "description": "Use a portable model ID, for example gpt-6.2-sol. The workspace supplies the model source and credentials. Legacy provider-qualified IDs are accepted. Omit this field to use the workspace default." },
             "additional_instructions": { "type": "string" },
             "thinking_level": { "type": "string" },

@@ -194,6 +194,7 @@ type factoryTemplateAgent struct {
 	credentialSource          string
 	credentialIntegrationName string
 	llmProvider               string
+	requestedHarness          string
 }
 
 func factoryTemplateAgentFromIntake(agent *intakeAgent) *factoryTemplateAgent {
@@ -232,6 +233,7 @@ func factoryTemplateAgentFromIntake(agent *intakeAgent) *factoryTemplateAgent {
 		credentialSource:          "integration",
 		credentialIntegrationName: name,
 		llmProvider:               agent.LLMProvider,
+		requestedHarness:          agent.RequestedHarness,
 	}
 }
 
@@ -531,6 +533,9 @@ func rewriteFactoryAgent(node *yaml.Node, agent *factoryTemplateAgent) {
 		model = agent.planningModel
 	}
 	node.Configuration["model"] = models.ConcreteClaudeModelID(model, nil)
+	if agent.requestedHarness != "" {
+		node.Configuration[models.AutomationRequestedHarnessKey] = agent.requestedHarness
+	}
 	if agent.llmProvider == models.UsageProviderCustom {
 		node.Configuration["llmProvider"] = models.UsageProviderCustom
 	} else {
@@ -1056,9 +1061,10 @@ func intakeAgentFromCanvasNodes(nodes []models.Node) *intakeAgent {
 		}
 		credentials, _ := node.Configuration["credentials"].(map[string]any)
 		agent := &intakeAgent{
-			Component:   node.ComponentName(),
-			Credentials: maps.Clone(credentials),
-			Model:       configString(node.Configuration, "model"),
+			Component:        node.ComponentName(),
+			Credentials:      maps.Clone(credentials),
+			Model:            configString(node.Configuration, "model"),
+			RequestedHarness: configString(node.Configuration, models.AutomationRequestedHarnessKey),
 		}
 		if requested, ok := node.Configuration[models.AutomationRequestedModelKey].(string); ok {
 			agent.RequestedModel = &requested

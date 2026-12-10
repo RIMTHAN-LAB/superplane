@@ -518,3 +518,83 @@ func TestFactoryConfigurationLogicalAgentUpdatesEveryDiscussionBranch(t *testing
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "distinct")
 }
+
+func TestFactoryConfigurationBuiltInHarnessOverridesWorkspaceAgent(t *testing.T) {
+	f := newConfigurationFixture(t)
+	db := database.DB(t.Context())
+	require.NoError(t, models.EnableExperimentalFeature(f.r.Organization.ID, features.FeatureOrganizationBYOK))
+	_, err := models.UpsertOrganizationBYOKModelAllowlist(db, f.r.Organization.ID, models.UsageProviderAnthropic, datatypes.JSONSlice[string]{"claude-opus-5-5"})
+	require.NoError(t, err)
+	setHarness := func(harness any) *pb.FactoryConfigurationBundle {
+		bundle := f.export(t)
+		configurationUpdateCatalogAutomation(t, bundle, "implement", func(automation *factoryConfigurationAutomation) {
+			agent := automation.With["agent"].(map[string]any)
+			if harness == nil {
+				delete(agent, "harness")
+			} else {
+				agent["harness"] = harness
+			}
+		})
+		return bundle
+	}
+
+	// A harness needs a ready connection for its provider.
+	for _, harness := range []any{"claude-code", "gemini", "", 1} {
+		plan := f.plan(t, setHarness(harness))
+		require.NotEmpty(t, plan.Diagnostics, harness)
+		require.Equal(t, "stages[1].automations[0].with.agent.harness", plan.Diagnostics[0].Field)
+	}
+
+	connection := integrationName(t, f.r.Organization.ID, createReadyOnboardingIntegration(t, f.r.Organization.ID, "claude"))
+	applyConfigurationBundle(t, f, setHarness("claude-code"))
+	agent := findIntakeNode(resetTestLiveVersion(t, f.canvas).Nodes, implementationAgentNodeID)
+	require.Equal(t, "runnerClaudeCode", agent.ComponentName())
+	require.Equal(t, map[string]any{"source": "integration", "integration": map[string]any{"name": connection}}, agent.Configuration["credentials"])
+	require.Equal(t, "claude-code", agent.Configuration[models.AutomationRequestedHarnessKey])
+	require.Equal(t, "Original instructions", agent.Configuration["additionalInstructions"])
+	bundle := f.export(t)
+	require.Contains(t, bundle.Files[0].Content, "harness: claude-code")
+	repeated := f.plan(t, bundle)
+	require.Empty(t, repeated.Diagnostics)
+	require.Empty(t, repeated.Changes)
+
+	// Admin reset and workspace model source changes keep the selected harness.
+	require.NoError(t, resetTestOrganization(t, f.r))
+	stubProviderModels(f.r.Registry, "openai", []string{"gpt-5"})
+	_, _, err = SwitchFactoryModelSourceInTransaction(f.ctx, f.r.Registry, f.r.Organization.ID.String(), f.factory.ID.String(), modelSourceOpenAI, "sk-test", "", "")
+	require.NoError(t, err)
+	agent = findIntakeNode(resetTestLiveVersion(t, f.canvas).Nodes, implementationAgentNodeID)
+	require.Equal(t, "runnerClaudeCode", agent.ComponentName())
+	require.Equal(t, "claude-code", agent.Configuration[models.AutomationRequestedHarnessKey])
+	require.Contains(t, f.export(t).Files[0].Content, "harness: claude-code")
+
+	// Removing the harness returns the automation to the workspace agent.
+	applyConfigurationBundle(t, f, setHarness(nil))
+	agent = findIntakeNode(resetTestLiveVersion(t, f.canvas).Nodes, implementationAgentNodeID)
+	require.Equal(t, "runnerCodex", agent.ComponentName())
+	require.NotContains(t, agent.Configuration, models.AutomationRequestedHarnessKey)
+	require.NotContains(t, f.export(t).Files[0].Content, "harness:")
+}
+
+func TestFactoryConfigurationBuiltInHarnessNeedsConnectedAgent(t *testing.T) {
+	f := configurationCatalogFixture(t)
+	webhook := configurationOwnerCanvas(t, f, models.FactoryIntakeSourceWebhook, "")
+	closure := resetTestTemplate(t, f.r, f.factory, "pr-closure", models.ProviderGitHub, func(*yaml.Canvas) {})
+	for canvas, message := range map[*models.Canvas]string{webhook: "uses the workspace agent", closure: "no logical agent"} {
+		bundle := f.export(t)
+		configurationUpdateCatalogAutomation(t, bundle, configurationMapping(t, canvas).ManifestID, func(automation *factoryConfigurationAutomation) {
+			if automation.With == nil {
+				automation.With = map[string]any{}
+			}
+			agent, _ := automation.With["agent"].(map[string]any)
+			if agent == nil {
+				agent = map[string]any{}
+			}
+			agent["harness"] = "claude-code"
+			automation.With["agent"] = agent
+		})
+		plan := f.plan(t, bundle)
+		require.NotEmpty(t, plan.Diagnostics, canvas.Name)
+		require.Contains(t, plan.Diagnostics[0].Message, message)
+	}
+}

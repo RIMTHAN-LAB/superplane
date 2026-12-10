@@ -145,6 +145,11 @@ func prepareFactoryConfigurationBuiltIn(ctx context.Context, tx *gorm.DB, deps I
 	}
 	prepared.Binding = binding
 	agent := configurationBuiltInAgent(tx, target.factory, current)
+	if templateID != "pr-closure" { // PR closure has no agent, so its graph rejects agent settings.
+		if agent, err = configurationBuiltInHarnessAgent(tx, target.factory, agent, automation.With); err != nil {
+			return nil, err
+		}
+	}
 	if configurationBuiltInNeedsAgent(templateID) && agent == nil {
 		return nil, configurationPreparationError("with.agent", "Connect a ready workspace agent before you install this automation.")
 	}
@@ -282,6 +287,9 @@ func prepareInstalledIntakeWithoutConnection(tx *gorm.DB, deps IntakeDependencie
 	settings.DefaultOwnerID = configurationBuiltInOwner(factory, current.templateID, current.version)
 	if err := validateConfigurationIntakeOwner(tx, factory, source, settings.DefaultOwnerID); err != nil {
 		return nil, err
+	}
+	if agent, _ := automation.With["agent"].(map[string]any); agent["harness"] != nil {
+		return nil, configurationPreparationError("with.agent.harness", "This intake uses the workspace agent. Remove harness.")
 	}
 	nodes, edges, err := copyFactoryConfigurationBuiltIn(current.version, current.defaults, current.templateID, automation.With)
 	if err != nil {
@@ -856,6 +864,30 @@ func configurationBuiltInAgent(tx *gorm.DB, factory *models.Factory, current *fa
 	return installed
 }
 
+// with.agent.harness selects an agent other than the workspace agent. Without
+// it, a selected harness returns to the workspace agent.
+func configurationBuiltInHarnessAgent(tx *gorm.DB, factory *models.Factory, installed *intakeAgent, settings map[string]any) (*intakeAgent, error) {
+	section, _ := settings["agent"].(map[string]any)
+	value, present := section["harness"]
+	harness, ok := value.(string)
+	harness = strings.TrimSpace(harness)
+	if present && (!ok || harness == "") {
+		return nil, configurationPreparationError("with.agent.harness", "Use a harness such as claude-code or codex.")
+	}
+	workspace := configurationBuiltInAgent(tx, factory, nil)
+	if configured, err := automationAgentDefinition(workspace); harness == "" || err == nil && string(configured.Harness) == harness {
+		if installed != nil && installed.RequestedHarness != "" {
+			return workspace, nil
+		}
+		return installed, nil
+	}
+	agent, err := harnessAutomationAgent(tx, factory.OrganizationID, harness)
+	if err == nil && agent == nil {
+		err = configurationPreparationError("with.agent.harness", automationHarnessUnavailable)
+	}
+	return agent, err
+}
+
 func buildFreshFactoryConfigurationBuiltInDefaults(tx *gorm.DB, factory *models.Factory, current *factoryConfigurationAutomationTarget) (*models.CanvasVersion, error) {
 	templateID, binding := current.templateID, current.binding
 	defaults := configurationBuiltInDefaultBinding(factory, templateID)
@@ -879,7 +911,12 @@ func buildFreshFactoryConfigurationBuiltInDefaults(tx *gorm.DB, factory *models.
 			integration = existing
 		}
 	}
-	document, err := buildConfigurationBuiltInGraph(tx, factory, "Defaults", templateID, defaults, integration, configurationBuiltInAgent(tx, factory, current), nil, nil, nil)
+	agent := configurationBuiltInAgent(tx, factory, current)
+	if agent != nil {
+		// Defaults never select a harness, so export keeps an explicit one.
+		agent.RequestedHarness = ""
+	}
+	document, err := buildConfigurationBuiltInGraph(tx, factory, "Defaults", templateID, defaults, integration, agent, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1031,6 +1068,11 @@ func configurationPreparedRecordSettings(prepared *preparedFactoryConfigurationB
 }
 
 func configurationPublicSectionsEqual(current, requested map[string]any) bool {
+	before, _ := current["agent"].(map[string]any)
+	after, _ := requested["agent"].(map[string]any)
+	if before["harness"] != after["harness"] {
+		return false // A harness change replaces the agent connection.
+	}
 	for _, section := range []string{"intake", "pr_feedback", "template"} {
 		before, _ := current[section].(map[string]any)
 		after, _ := requested[section].(map[string]any)

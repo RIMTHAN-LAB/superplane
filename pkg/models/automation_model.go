@@ -12,6 +12,10 @@ import (
 
 const AutomationRequestedModelKey = "requestedModel"
 
+// AutomationRequestedHarnessKey marks an agent that uses its own harness
+// instead of the workspace agent. Model source changes leave it unchanged.
+const AutomationRequestedHarnessKey = "requestedHarness"
+
 var (
 	ErrAutomationModelUnavailable = errors.New("model is unavailable for the configured source")
 	ErrAutomationModelAmbiguous   = errors.New("multiple routes offer the requested model")

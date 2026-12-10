@@ -992,6 +992,76 @@ func TestCanvasAutomationImportsSwitchedSubscription(t *testing.T) {
 	require.Empty(t, agent.Model)
 }
 
+func TestCanvasAutomationSelectsHarness(t *testing.T) {
+	r := support.Setup(t)
+	db := database.DB(t.Context())
+	seedAutomationTestFleets(t, "e1-large-amd64")
+	factory := seedHandOffFactory(t, r, db)
+	vcsID := createReadyOnboardingIntegration(t, r.Organization.ID, "github")
+	agentID := createReadyOnboardingIntegration(t, r.Organization.ID, "claude")
+	require.NoError(t, factory.UpdateOnboarding(db, models.FactoryOnboardingPatch{VCSIntegrationID: &vcsID, AgentIntegrationID: &agentID}))
+	require.NoError(t, models.EnableExperimentalFeature(r.Organization.ID, features.FeatureOrganizationBYOK))
+	support.AssignOpenSystemTrial(t, r.Organization.ID)
+	for provider, model := range map[string]string{models.UsageProviderAnthropic: "claude-opus-5-5", models.UsageProviderOpenAI: "gpt-5"} {
+		_, err := models.UpsertOrganizationBYOKModelAllowlist(db, r.Organization.ID, provider, datatypes.JSONSlice[string]{model})
+		require.NoError(t, err)
+	}
+	ctx := onboardingContext(r)
+	service := automations.Service{Backend: CanvasAutomationBackend{Deps: onboardingDeps(r)}}
+	placement := automations.Placement{OrganizationID: r.Organization.ID, FactoryID: factory.ID, Stage: models.CanvasColumnKeyBacklog}
+	const source = `apiVersion: v2
+kind: Automation
+name: Review task
+triggers:
+  - uses: manual
+steps:
+  - name: Review
+    prompt: Review the task.
+`
+	selected := strings.Replace(source, "triggers:", "agent: {harness: codex}\ntriggers:", 1)
+	_, err := service.Validate(ctx, placement, selected)
+	require.ErrorContains(t, err, "agent.harness")
+
+	openAI := integrationName(t, r.Organization.ID, createReadyOnboardingIntegration(t, r.Organization.ID, "openai"))
+	created, err := service.Create(ctx, placement, r.User, selected)
+	require.NoError(t, err)
+	live, err := models.FindLiveCanvasVersionInTransaction(db, created.ID)
+	require.NoError(t, err)
+	agent := selectCustomAutomationAgent(live.Nodes)
+	require.Equal(t, "runnerCodex", agent.ComponentName())
+	credentials := map[string]any{"source": "integration", "integration": map[string]any{"name": openAI}}
+	require.Equal(t, credentials, agent.Configuration["credentials"])
+	require.Equal(t, "codex", agent.Configuration[models.AutomationRequestedHarnessKey])
+	read, err := service.Read(ctx, r.Organization.ID, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, created.YAML, read.YAML)
+	_, err = service.Update(ctx, r.Organization.ID, created.ID, r.User, read.YAML, nil)
+	require.NoError(t, err)
+
+	// A workspace model source change keeps the selected connection.
+	enableHostedSuperPlaneAgent(t, db)
+	_, _, err = SwitchFactoryModelSourceInTransaction(ctx, r.Registry, r.Organization.ID.String(), factory.ID.String(), modelSourceHosted, "", "", "")
+	require.NoError(t, err)
+	live, err = models.FindLiveCanvasVersionInTransaction(db, created.ID)
+	require.NoError(t, err)
+	agent = selectCustomAutomationAgent(live.Nodes)
+	require.Equal(t, "runnerCodex", agent.ComponentName())
+	require.Equal(t, credentials, agent.Configuration["credentials"])
+
+	// Without a harness, or with the workspace harness, the automation uses the workspace agent again.
+	for _, workspace := range []string{source, strings.Replace(source, "triggers:", "agent: {harness: superplane}\ntriggers:", 1)} {
+		_, err = service.Update(ctx, r.Organization.ID, created.ID, r.User, selected, nil)
+		require.NoError(t, err)
+		_, err = service.Update(ctx, r.Organization.ID, created.ID, r.User, workspace, nil)
+		require.NoError(t, err)
+		live, err = models.FindLiveCanvasVersionInTransaction(db, created.ID)
+		require.NoError(t, err)
+		agent = selectCustomAutomationAgent(live.Nodes)
+		require.Equal(t, models.SuperPlaneRunnerComponent, agent.ComponentName())
+		require.NotContains(t, agent.Configuration, models.AutomationRequestedHarnessKey)
+	}
+}
+
 func TestCanvasAutomationResolvesAllowedDefaultModel(t *testing.T) {
 	r := support.Setup(t)
 	db := database.DB(t.Context())

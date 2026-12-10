@@ -28,7 +28,7 @@ func synchronizeOnboardingSubscriptionApps(ctx context.Context, tx *gorm.DB, dep
 		}
 		needsRewrite := false
 		for _, node := range live.Nodes {
-			if !isWorkspaceAgentComponent(node.ComponentName()) {
+			if !followsWorkspaceAgent(node) {
 				continue
 			}
 			credentials, _ := node.Configuration["credentials"].(map[string]any)
