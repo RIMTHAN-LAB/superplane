@@ -16,6 +16,11 @@ Read more only when the task needs it:
 
 ## Read this first
 
+### Rimthan fork
+
+This fork uses GitHub Actions for merge checks. The workflow at
+`.github/workflows/rimthan-ci.yml` runs `rimthan-build` and `rimthan-lint`.
+
 ### Generated files are not in Git
 
 `make pb.gen` writes the paths below. Git ignores them. They will not appear in
@@ -29,13 +34,13 @@ them as tracked changes. Do not commit them. Do not hand-edit them. Edit
 - `api/` — generated OpenAPI/swagger spec
 
 A clean clone does not contain these files until `make dev.setup` or
-`make pb.gen` runs. CI is Semaphore (`.semaphore/`), not GitHub Actions. CI
-runs `make dev.setup`, which includes `pb.gen`.
+`make pb.gen` runs. Upstream CI uses Semaphore (`.semaphore/`) and runs
+`make dev.setup`, which includes `pb.gen`.
 
 ### Do not rediscover the build system
 
-Use the `make` targets in this file. Do not probe for `.github/workflows` or
-raw `docker compose` file names.
+Use the `make` targets in this file. Do not probe for raw `docker compose`
+file names. For upstream CI, look in `.semaphore/`.
 
 ## Project Overview
 
@@ -71,7 +76,7 @@ approvals, and an operational UI.
   [superplanehq/runner](https://github.com/superplanehq/runner). The application
   reads historical task records and archived logs from SuperPlane storage.
 - `Makefile` — the entrypoint for all common tasks.
-- `.semaphore/` — CI pipelines. There is no `.github/workflows/` directory.
+- `.semaphore/` — upstream CI pipelines.
 
 ## Prerequisites & Setup
 
