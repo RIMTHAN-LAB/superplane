@@ -409,3 +409,23 @@ func Test__Client__GetMessageBatchResults__emptyID(t *testing.T) {
 	_, err := client.GetMessageBatchResults("")
 	require.Error(t, err)
 }
+
+func TestNewClient_BaseURL(t *testing.T) {
+	client, err := NewClient(&contexts.HTTPContext{}, &contexts.IntegrationContext{
+		Configuration: map[string]any{"apiKey": "sk-123", "baseURL": "https://proxy.example.com/"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.example.com/v1", client.BaseURL)
+
+	client, err = NewClient(&contexts.HTTPContext{}, &contexts.IntegrationContext{
+		Configuration: map[string]any{"apiKey": "sk-123", "baseURL": "https://proxy.example.com/v1/"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "https://proxy.example.com/v1", client.BaseURL)
+
+	client, err = NewClient(&contexts.HTTPContext{}, &contexts.IntegrationContext{
+		Configuration: map[string]any{"apiKey": "sk-123"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, defaultBaseURL, client.BaseURL)
+}

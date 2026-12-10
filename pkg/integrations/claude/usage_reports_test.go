@@ -84,3 +84,17 @@ func TestClient_GetClaudeCodeUsageReport_MissingAdminKey(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "admin API key is not configured")
 }
+
+func TestClient_GetMessagesUsageReport_IgnoresCustomBaseURL(t *testing.T) {
+	httpContext := &contexts.HTTPContext{
+		Responses: []*http.Response{
+			{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[],"has_more":false}`))},
+		},
+	}
+	client := &Client{AdminKey: "admin-key", BaseURL: "https://proxy.example.com/v1", http: httpContext}
+
+	_, err := client.GetMessagesUsageReport("2024-03-18T00:00:00Z", "2024-03-19T00:00:00Z", 1)
+	require.NoError(t, err)
+	require.Len(t, httpContext.Requests, 1)
+	assert.True(t, strings.HasPrefix(httpContext.Requests[0].URL.String(), defaultBaseURL+"/organizations/"))
+}

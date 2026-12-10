@@ -138,13 +138,24 @@ func NewClient(httpClient core.HTTPContext, ctx core.IntegrationContext) (*Clien
 	}
 
 	adminKey, _ := ctx.GetConfig("adminKey")
+	baseURL := defaultBaseURL
+	if url := configuredBaseURL(ctx); url != "" {
+		baseURL = url + "/v1"
+	}
 
 	return &Client{
 		APIKey:   string(apiKey),
 		AdminKey: string(adminKey),
-		BaseURL:  defaultBaseURL,
+		BaseURL:  baseURL,
 		http:     httpClient,
 	}, nil
+}
+
+// configuredBaseURL returns the optional Anthropic-compatible root URL, without /v1.
+func configuredBaseURL(ctx core.IntegrationContext) string {
+	baseURL, _ := ctx.GetConfig("baseURL")
+	// Anthropic base URLs are the root; drop a /v1 copied from OpenAI-style URLs.
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(string(baseURL)), "/"), "/v1")
 }
 
 func (c *Client) Verify() error {

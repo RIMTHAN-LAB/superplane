@@ -8,9 +8,12 @@ import (
 )
 
 const (
-	integrationSecretAnthropicAPIKey = "ANTHROPIC_API_KEY"
-	claudeSecretUsage                = `An Anthropic API key is available in the ANTHROPIC_API_KEY environment variable.
+	integrationSecretAnthropicAPIKey  = "ANTHROPIC_API_KEY"
+	integrationSecretAnthropicBaseURL = "ANTHROPIC_BASE_URL"
+	claudeSecretUsage                 = `An Anthropic API key is available in the ANTHROPIC_API_KEY environment variable.
 Do not print the key.`
+	claudeBaseURLSecretUsage = `
+The Anthropic-compatible API base URL is available in the ANTHROPIC_BASE_URL environment variable.`
 )
 
 func (i *Claude) ResolveSecrets(ctx core.IntegrationSecretContext) (core.IntegrationSecrets, error) {
@@ -24,10 +27,17 @@ func (i *Claude) ResolveSecrets(ctx core.IntegrationSecretContext) (core.Integra
 		return core.IntegrationSecrets{}, fmt.Errorf("apiKey is required")
 	}
 
-	return core.IntegrationSecrets{
+	secrets := core.IntegrationSecrets{
 		Values: map[string][]byte{
 			integrationSecretAnthropicAPIKey: []byte(key),
 		},
 		Usage: claudeSecretUsage,
-	}, nil
+	}
+
+	if url := configuredBaseURL(ctx.Integration); url != "" {
+		secrets.Values[integrationSecretAnthropicBaseURL] = []byte(url)
+		secrets.Usage += claudeBaseURLSecretUsage
+	}
+
+	return secrets, nil
 }

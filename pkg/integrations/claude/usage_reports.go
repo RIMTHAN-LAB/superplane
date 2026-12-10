@@ -155,7 +155,7 @@ func (c *Client) messagesUsageReportURL(startingAt, endingAt string, limit int, 
 		q.Set("page", page)
 	}
 
-	return c.BaseURL + "/organizations/usage_report/messages?" + q.Encode()
+	return defaultBaseURL + "/organizations/usage_report/messages?" + q.Encode()
 }
 
 // GetClaudeCodeUsageReport fetches per-day, per-actor Claude Code productivity metrics for every
@@ -212,5 +212,5 @@ func (c *Client) claudeCodeUsageReportURL(date, page string) string {
 		q.Set("page", page)
 	}
 
-	return c.BaseURL + "/organizations/usage_report/claude_code?" + q.Encode()
+	return defaultBaseURL + "/organizations/usage_report/claude_code?" + q.Encode()
 }

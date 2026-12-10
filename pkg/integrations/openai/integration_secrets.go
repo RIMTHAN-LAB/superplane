@@ -8,9 +8,12 @@ import (
 )
 
 const (
-	integrationSecretOpenAIAPIKey = "OPENAI_API_KEY"
-	openAISecretUsage             = `An OpenAI API key is available in the OPENAI_API_KEY environment variable.
+	integrationSecretOpenAIAPIKey  = "OPENAI_API_KEY"
+	integrationSecretOpenAIBaseURL = "OPENAI_BASE_URL"
+	openAISecretUsage              = `An OpenAI API key is available in the OPENAI_API_KEY environment variable.
 Do not print the key.`
+	openAIBaseURLSecretUsage = `
+The OpenAI-compatible API base URL is available in the OPENAI_BASE_URL environment variable.`
 )
 
 func (o *OpenAI) ResolveSecrets(ctx core.IntegrationSecretContext) (core.IntegrationSecrets, error) {
@@ -24,10 +27,18 @@ func (o *OpenAI) ResolveSecrets(ctx core.IntegrationSecretContext) (core.Integra
 		return core.IntegrationSecrets{}, fmt.Errorf("apiKey is required")
 	}
 
-	return core.IntegrationSecrets{
+	secrets := core.IntegrationSecrets{
 		Values: map[string][]byte{
 			integrationSecretOpenAIAPIKey: []byte(key),
 		},
 		Usage: openAISecretUsage,
-	}, nil
+	}
+
+	baseURL, _ := ctx.Integration.GetConfig("baseURL")
+	if url := strings.TrimRight(strings.TrimSpace(string(baseURL)), "/"); url != "" {
+		secrets.Values[integrationSecretOpenAIBaseURL] = []byte(url)
+		secrets.Usage += openAIBaseURLSecretUsage
+	}
+
+	return secrets, nil
 }
