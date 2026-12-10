@@ -1,7 +1,8 @@
 name: rimthan-self-guard
 
 # Fails a pull request opened by the SuperPlane app when it touches paths the agents
-# must never change. SELF PRs (body starts with "[SELF-<n>]") get a stricter allow-list.
+# must never change. SELF PRs (body links the task as "[SELF-<n>](https://superplane.rimthan.army/...)")
+# get a stricter allow-list.
 # Make this check required on main after the first green run.
 
 # pull_request_target runs the copy of this file on main, so a PR cannot weaken the
@@ -35,13 +36,20 @@ jobs:
           # SELF PRs: only these paths.
           allowed='^(\.superplane/rimthan\.yml|\.agents/skills/|\.claude/skills/|AGENTS\.md|docs/rimthan/)'
 
+          # The task link can follow other lines (e.g. "Closes SP-2" for Jira tasks).
+          is_self=0
+          if printf '%s' "$BODY" | grep -Eq '\[SELF-[0-9]+\]\(https://superplane\.rimthan\.army/'; then
+            is_self=1
+          fi
+          echo "SELF pull request: $is_self"
+
           fail=0
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             if echo "$f" | grep -Eq "$blocked"; then
               echo "::error file=$f::Agents may not change $f"; fail=1
             fi
-            if printf '%s' "$BODY" | head -n 1 | grep -Eq '^\[SELF-[0-9]+\]' && ! echo "$f" | grep -Eq "$allowed"; then
+            if [ "$is_self" = 1 ] && ! echo "$f" | grep -Eq "$allowed"; then
               echo "::error file=$f::SELF pull requests may only change config, scorers, skills, AGENTS.md and docs/rimthan/"; fail=1
             fi
           done <<< "$files"
