@@ -20,7 +20,7 @@ triggers:
   # "call create_task" hint. Proposals reach SELF through Jira, not through this run.
   - uses: schedule
     config:
-      cron: "45 20 10 12 *" # TEMP re-test after the second runner-token fix (10 Dec 20:45 UTC+1); final: "0 7 * * 1,4"
+      cron: "0 7 * * 1,4" # Mon and Thu 07:00 UTC+1
       timezone: "1"
 steps:
   - name: Collect
