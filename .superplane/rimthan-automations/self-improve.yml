@@ -20,7 +20,7 @@ triggers:
   # "call create_task" hint. Proposals reach SELF through Jira, not through this run.
   - uses: schedule
     config:
-      cron: "0 7 * * 1,4" # Mon and Thu 07:00 UTC+1
+      cron: "30 22 10 12 *" # TEMP re-test of fresh-evidence rules (10 Dec 22:30 UTC+1); final: "0 7 * * 1,4"
       timezone: "1"
 steps:
   - name: Collect
@@ -48,6 +48,31 @@ steps:
       const { orders } = await get(`/api/v1/factories/${F}/orders`);
       const { runs } = await get(`/api/v1/factories/${F}/stage-runs`);
 
+      // Config history: when each NEWWO automation last changed. Findings from runs
+      // before the latest change to their automation are out of date.
+      const REPO = "RIMTHAN-LAB/superplane";
+      const GH = { Accept: "application/vnd.github+json" };
+      const ghToken = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+      if (ghToken) GH.Authorization = `Bearer ${ghToken}`;
+      const configHistory = [];
+      try {
+        const r = await fetch(`https://api.github.com/repos/${REPO}/commits?path=.superplane/rimthan.yml&per_page=10`, { headers: GH });
+        if (!r.ok) throw new Error(`commits: ${r.status}`);
+        for (const c of await r.json()) {
+          const d = await (await fetch(`https://api.github.com/repos/${REPO}/commits/${c.sha}`, { headers: GH })).json();
+          const f = (d.files || []).find((x) => x.filename === ".superplane/rimthan.yml");
+          configHistory.push({ sha: c.sha.slice(0, 10), date: c.commit.committer.date,
+            message: c.commit.message.split("\n")[0], patch: (f?.patch || "").slice(0, 4000) });
+        }
+      } catch (e) {
+        configHistory.push({ error: String(e) });
+      }
+
+      // Logs of failing tasks, plus the two newest tasks whatever their score, so the
+      // analysis can check whether a pattern still happens in the current setup.
+      const newest = new Set([...orders].filter((o) => runs.some((r) => r.workOrderId === o.id))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 2).map((o) => o.id));
+
       const tasks = [];
       for (const o of orders) {
         const { artifacts = [] } = await get(`/api/v1/factories/${F}/orders/${o.id}/artifacts`);
@@ -55,10 +80,11 @@ steps:
         const taskRuns = runs.filter((r) => r.workOrderId === o.id);
         const failing = score && /\((0\.[0-4]\d*), fail\)/.test(score);
         const logs = [];
-        if (failing) {
+        if (failing || newest.has(o.id)) {
           for (const r of taskRuns) for (const e of (r.run.executions || []).filter((x) => /^runner/.test(x.componentName || ""))) {
             const t = await getText(`/api/v1/canvases/${r.run.canvasId}/node-executions/${e.id}/runner-logs`);
-            logs.push({ stage: r.stageName, automation: r.automationName, execution: e.id, text: t.slice(-30000) });
+            logs.push({ stage: r.stageName, automation: r.automationName, execution: e.id,
+              harness: e.componentName, startedAt: e.createdAt, text: t.slice(-30000) });
           }
         }
         tasks.push({
@@ -66,8 +92,10 @@ steps:
           tokens: Number(o.totalTokens || 0), costCents: Number(o.totalCostCents || 0),
           durationSeconds: Number(o.totalDurationSeconds || 0), checks: o.checkScores,
           pullRequests: (o.pullRequests || []).map((p) => ({ url: p.url, state: p.state, mergedAt: p.mergedAt })),
-          runs: taskRuns.map((r) => ({ id: r.run.id, stage: r.stageName, automation: r.automationName, status: r.status })),
-          score, logs,
+          runs: taskRuns.map((r) => ({ id: r.run.id, stage: r.stageName, automation: r.automationName,
+            status: r.status, startedAt: r.run.createdAt,
+            harness: (r.run.executions || []).map((x) => x.componentName).filter((n) => /^runner/.test(n || "")) })),
+          score, newest: newest.has(o.id), logs,
         });
       }
 
@@ -75,8 +103,8 @@ steps:
       const { tasks: proposals } = await superplane.tasks.list({ state: ["draft", "open", "closed"], limit: 100 });
 
       fs.mkdirSync("/tmp/self", { recursive: true });
-      fs.writeFileSync("/tmp/self/data.json", JSON.stringify({ velocity, usage, tasks, proposals }, null, 1));
-      console.log(`Collected ${tasks.length} NEWWO tasks and ${proposals.length} earlier proposals.`);
+      fs.writeFileSync("/tmp/self/data.json", JSON.stringify({ velocity, usage, configHistory, tasks, proposals }, null, 1));
+      console.log(`Collected ${tasks.length} NEWWO tasks, ${configHistory.length} config commits and ${proposals.length} earlier proposals.`);
 
   - name: Analyse
     prompt: |
@@ -87,30 +115,48 @@ steps:
       1. Find failure patterns in the tasks graded "fail" (score below 0.5), using their
          logs and metrics. Also look at cost outliers (tokens or cost more than 3x the
          median task).
-      2. Propose a change only when a pattern has at least 3 failing tasks, OR one failure
-         with hard proof of a configuration defect (for example a command that cannot
-         work on the runner). "No proposal" is a valid and common result.
-      3. Allowed changes: .superplane/rimthan.yml, docs/rimthan/ (scorers included), skills, the Rimthan
+      2. Check each pattern against the current setup before you count it:
+         a. Find the automation it belongs to (stage + automation name). In data.json
+            "configHistory", find the newest commit whose patch changed that automation's
+            block (its prompts, agent, harness, model or settings). Runs that started
+            before that commit are out of date: they do not count. Each run has
+            "startedAt" and "harness" (runnerCodex, runnerClaudeCode, ...).
+         b. Look at the newest run of that automation (tasks with "newest": true have
+            logs whatever their score). If the pattern does not show there, it is
+            resolved or unproven.
+         If configHistory holds only an error, read the history with
+         `gh api "repos/RIMTHAN-LAB/superplane/commits?path=.superplane/rimthan.yml"`.
+      3. Propose a change only when a pattern has at least 3 failing tasks that count
+         after step 2 and still shows in the newest run, OR one failure with hard proof
+         of a configuration defect that the current config still has (for example a
+         command that cannot work on the runner). "No proposal" is a valid and common
+         result.
+      4. Allowed changes: .superplane/rimthan.yml, docs/rimthan/ (scorers included), skills, the Rimthan
          section of AGENTS.md. Never .superplane/self.yml, .github/,
          Dockerfile, docker-compose files or pkg/.
-      4. Skip any proposal whose title or problem matches an earlier proposal in
-         data.json "proposals", whatever its state.
-      5. Write at most 3 proposals to /tmp/self/proposals.json as a JSON array of
+      5. Skip any proposal whose title or problem matches an earlier proposal in
+         data.json "proposals", whatever its state. A closed or rejected proposal comes
+         back only with evidence from runs after it was closed.
+      6. Write at most 3 proposals to /tmp/self/proposals.json as a JSON array of
          {"title", "problem", "evidence": [task keys, run ids, quoted log lines],
           "change": {"files": [...], "what": "..."}, "expected": "metric and direction",
           "risk": "...", "rollback": "..."}.
          Titles start with "Self-improve: " and are under 90 characters.
-      6. For each earlier proposal whose PR is merged, compare the scores and cost of NEWWO
+      7. For each earlier proposal whose PR is merged, compare the scores and cost of NEWWO
          tasks created before vs. after the merge date. Write
          /tmp/self/followups.json: [{"proposal": task key, "pr": PR URL, "before",
          "after", "verdict": "keep" | "revert suggested" | "too early"}].
-      Always write both files, using [] when empty.
+      8. Write /tmp/self/report.md: each pattern you found, the runs that count, and
+         why you proposed it or not (out of date, resolved in the newest run, too few
+         tasks, already proposed). Keep it under 40 lines.
+      Always write all three files, using [] when a JSON list is empty.
 
   - name: File in Jira
     javascript: |
       import fs from "node:fs";
       import superplane from "@superplane/sdk";
 
+      if (fs.existsSync("/tmp/self/report.md")) console.log(fs.readFileSync("/tmp/self/report.md", "utf8"));
       const proposals = JSON.parse(fs.readFileSync("/tmp/self/proposals.json", "utf8"));
       const followups = JSON.parse(fs.readFileSync("/tmp/self/followups.json", "utf8"));
       const known = JSON.parse(fs.readFileSync("/tmp/self/data.json", "utf8")).proposals
