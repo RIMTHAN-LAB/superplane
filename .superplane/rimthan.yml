@@ -94,3 +94,6 @@ stages:
       - id: pr-closure
         name: PR Closure
         uses: '@superplane/pr-closure'
+      - id: score-runs
+        name: Score runs
+        uses: rimthan-automations/score-runs.yml
