@@ -56,7 +56,8 @@ stages:
         uses: '@superplane/merge-confidence'
         with:
           agent:
-            model: gpt-6.2-sol
+            harness: claude-code
+            model: claude-opus-5-5
           template:
             publish_pr_check: true
             results_comment: true
@@ -75,7 +76,8 @@ stages:
         uses: '@superplane/review-request'
         with:
           agent:
-            model: gpt-6.2-sol
+            harness: claude-code
+            model: claude-opus-5-5
           template:
             fallback_reviewer: lebryk
             merge_confidence:
