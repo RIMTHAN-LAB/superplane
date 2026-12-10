@@ -22,6 +22,7 @@ type Claude struct{}
 type Configuration struct {
 	APIKey   string `json:"apiKey"`
 	AdminKey string `json:"adminKey"`
+	BaseURL  string `json:"baseURL"`
 }
 
 func (i *Claude) Name() string {
@@ -58,6 +59,14 @@ func (i *Claude) Configuration() []configuration.Field {
 			Description: "Use this key only to fetch usage and cost reports.",
 			Required:    false,
 			Togglable:   true,
+		},
+		{
+			Name:        "baseURL",
+			Label:       "Base URL",
+			Type:        configuration.FieldTypeString,
+			Required:    false,
+			Description: "Custom API base URL for Anthropic-compatible proxies, without /v1",
+			Placeholder: "https://api.anthropic.com",
 		},
 	}
 }

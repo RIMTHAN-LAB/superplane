@@ -24,6 +24,7 @@ func TestClaude_Configuration(t *testing.T) {
 	}{
 		"apiKey":   {string(configuration.FieldTypeString), true, false},
 		"adminKey": {string(configuration.FieldTypeString), false, true},
+		"baseURL":  {string(configuration.FieldTypeString), false, false},
 	}
 
 	if len(configs) != len(expectedFields) {
