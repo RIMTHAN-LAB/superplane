@@ -1,0 +1,149 @@
+apiVersion: v2
+kind: Automation
+name: Self improve
+timeout: 45m
+max_simultaneous_runs: 1
+integrations:
+  jira:
+    uses: jira
+  github:
+    uses: github-RIMTHAN-LAB
+agent:
+  model: gpt-6.2-sol
+  thinking_level: high
+  additional_instructions: |
+    You analyse how the NEWWO software factory performs and propose improvements.
+    Do not change files in the repository, do not open pull requests and do not create
+    tasks. Only write the output files named in the step.
+triggers:
+  # Lives in the SELF Done stage: outside Backlog a scheduled run gets no
+  # "call create_task" hint. Proposals reach SELF through Jira, not through this run.
+  - uses: schedule
+    config:
+      cron: "0 19 10 12 *" # TEMP one-off live test (10 Dec 19:00 UTC+1); final: "0 7 * * 1,4"
+      timezone: "1"
+steps:
+  - name: Collect
+    secrets: [SP_READ_KEY]
+    javascript: |
+      import fs from "node:fs";
+      import superplane from "@superplane/sdk";
+
+      const BASE = "https://superplane.rimthan.army";
+      const F = "dd69b3ee-cd6c-4851-8c68-368fe4ba63ec"; // NEWWO
+      const SCORE = "Score: efficiency v1";
+      const H = { Authorization: `Bearer ${process.env.SP_READ_KEY}` };
+      const get = async (p) => {
+        const r = await fetch(BASE + p, { headers: H });
+        if (!r.ok) throw new Error(`GET ${p}: ${r.status}`);
+        return r.json();
+      };
+      const getText = async (p) => {
+        const r = await fetch(BASE + p, { headers: H });
+        return r.ok ? r.text() : `(log unavailable: ${r.status})`;
+      };
+
+      const velocity = await get(`/api/v1/factories/${F}/velocity`);
+      const usage = await get(`/api/v1/factories/${F}/usage`);
+      const { orders } = await get(`/api/v1/factories/${F}/orders`);
+      const { runs } = await get(`/api/v1/factories/${F}/stage-runs`);
+
+      const tasks = [];
+      for (const o of orders) {
+        const { artifacts = [] } = await get(`/api/v1/factories/${F}/orders/${o.id}/artifacts`);
+        const score = artifacts.find((a) => a.data?.title === SCORE)?.data?.body || null;
+        const taskRuns = runs.filter((r) => r.workOrderId === o.id);
+        const failing = score && /\((0\.[0-4]\d*), fail\)/.test(score);
+        const logs = [];
+        if (failing) {
+          for (const r of taskRuns) for (const e of (r.run.executions || []).filter((x) => /^runner/.test(x.componentName || ""))) {
+            const t = await getText(`/api/v1/canvases/${r.run.canvasId}/node-executions/${e.id}/runner-logs`);
+            logs.push({ stage: r.stageName, automation: r.automationName, execution: e.id, text: t.slice(-30000) });
+          }
+        }
+        tasks.push({
+          key: o.key, title: o.title, state: o.state, result: o.result, createdAt: o.createdAt,
+          tokens: Number(o.totalTokens || 0), costCents: Number(o.totalCostCents || 0),
+          durationSeconds: Number(o.totalDurationSeconds || 0), checks: o.checkScores,
+          pullRequests: (o.pullRequests || []).map((p) => ({ url: p.url, state: p.state, mergedAt: p.mergedAt })),
+          runs: taskRuns.map((r) => ({ id: r.run.id, stage: r.stageName, automation: r.automationName, status: r.status })),
+          score, logs,
+        });
+      }
+
+      // Earlier proposals = tasks of this (SELF) workspace, imported from Jira.
+      const { tasks: proposals } = await superplane.tasks.list({ state: ["draft", "open", "closed"], limit: 100 });
+
+      fs.mkdirSync("/tmp/self", { recursive: true });
+      fs.writeFileSync("/tmp/self/data.json", JSON.stringify({ velocity, usage, tasks, proposals }, null, 1));
+      console.log(`Collected ${tasks.length} NEWWO tasks and ${proposals.length} earlier proposals.`);
+
+  - name: Analyse
+    prompt: |
+      Read /tmp/self/data.json. Also read the current factory setup in the repository:
+      repo/.superplane/rimthan.yml, repo/docs/rimthan/ (scorers included) and the Rimthan
+      section of repo/AGENTS.md.
+
+      1. Find failure patterns in the tasks graded "fail" (score below 0.5), using their
+         logs and metrics. Also look at cost outliers (tokens or cost more than 3x the
+         median task).
+      2. Propose a change only when a pattern has at least 3 failing tasks, OR one failure
+         with hard proof of a configuration defect (for example a command that cannot
+         work on the runner). "No proposal" is a valid and common result.
+      3. Allowed changes: .superplane/rimthan.yml, docs/rimthan/ (scorers included), skills, the Rimthan
+         section of AGENTS.md. Never .superplane/self.yml, .github/,
+         Dockerfile, docker-compose files or pkg/.
+      4. Skip any proposal whose title or problem matches an earlier proposal in
+         data.json "proposals", whatever its state.
+      5. Write at most 3 proposals to /tmp/self/proposals.json as a JSON array of
+         {"title", "problem", "evidence": [task keys, run ids, quoted log lines],
+          "change": {"files": [...], "what": "..."}, "expected": "metric and direction",
+          "risk": "...", "rollback": "..."}.
+         Titles start with "Self-improve: " and are under 90 characters.
+      6. For each earlier proposal whose PR is merged, compare the scores and cost of NEWWO
+         tasks created before vs. after the merge date. Write
+         /tmp/self/followups.json: [{"proposal": task key, "pr": PR URL, "before",
+         "after", "verdict": "keep" | "revert suggested" | "too early"}].
+      Always write both files, using [] when empty.
+
+  - name: File in Jira
+    javascript: |
+      import fs from "node:fs";
+      import superplane from "@superplane/sdk";
+
+      const proposals = JSON.parse(fs.readFileSync("/tmp/self/proposals.json", "utf8"));
+      const followups = JSON.parse(fs.readFileSync("/tmp/self/followups.json", "utf8"));
+      const known = JSON.parse(fs.readFileSync("/tmp/self/data.json", "utf8")).proposals
+        .map((t) => t.title.toLowerCase());
+
+      for (const p of proposals.slice(0, 3)) {
+        if (known.some((t) => t.includes(p.title.toLowerCase()))) {
+          console.log(`Skip, already proposed: ${p.title}`);
+          continue;
+        }
+        const description = [
+          `Problem: ${p.problem}`, "",
+          `Evidence: ${p.evidence.join("; ")}`, "",
+          `Change (${p.change.files.join(", ")}): ${p.change.what}`, "",
+          `Expected: ${p.expected}`, `Risk: ${p.risk}`, `Rollback: ${p.rollback}`, "",
+          "Filed by the SELF self-improve automation. Press Start in SELF to implement.",
+        ].join("\n");
+        const issue = await superplane.jira.createIssue({
+          project: "SP", issueType: "Task", summary: p.title, description,
+        });
+        // The label is what the SELF intake listens for (Jira "updated" event).
+        await superplane.jira.updateIssue({
+          project: "SP", issueKey: issue.key, labels: ["superplane-improve"], notifyUsers: false,
+        });
+        console.log(`Filed ${issue.key}: ${p.title}`);
+      }
+
+      for (const f of followups) {
+        const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(f.pr || "");
+        if (!m || f.verdict === "too early") continue;
+        await superplane.github.createIssueComment({
+          repository: m[1], issueNumber: m[2],
+          body: `Self-improve follow-up for ${f.proposal}: before ${f.before}, after ${f.after}. Verdict: **${f.verdict}**.`,
+        });
+        console.log(`Follow-up on ${f.pr}: ${f.verdict}`);
+      }

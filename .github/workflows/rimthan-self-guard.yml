@@ -1,0 +1,48 @@
+name: rimthan-self-guard
+
+# Fails a pull request opened by the SuperPlane app when it touches paths the agents
+# must never change. SELF PRs (body starts with "[SELF-<n>]") get a stricter allow-list.
+# Make this check required on main after the first green run.
+
+# pull_request_target runs the copy of this file on main, so a PR cannot weaken the
+# guard by editing it. Safe here: the job never checks out or runs PR code.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login == 'rimthansuperplane[bot]'
+    steps:
+      - name: Check changed paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
+
+          # Never allowed for any agent PR (NEWWO or SELF).
+          blocked='^(\.superplane/self\.yml|\.superplane/rimthan-automations/self-improve\.yml|\.github/workflows/rimthan-self-guard\.yml)'
+
+          # SELF PRs: only these paths.
+          allowed='^(\.superplane/rimthan\.yml|\.agents/skills/|\.claude/skills/|AGENTS\.md|docs/rimthan/)'
+
+          fail=0
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if echo "$f" | grep -Eq "$blocked"; then
+              echo "::error file=$f::Agents may not change $f"; fail=1
+            fi
+            if printf '%s' "$BODY" | head -n 1 | grep -Eq '^\[SELF-[0-9]+\]' && ! echo "$f" | grep -Eq "$allowed"; then
+              echo "::error file=$f::SELF pull requests may only change config, scorers, skills, AGENTS.md and docs/rimthan/"; fail=1
+            fi
+          done <<< "$files"
+          exit $fail
