@@ -1,0 +1,126 @@
+apiVersion: v2
+kind: Automation
+name: Score runs
+timeout: 30m
+max_simultaneous_runs: 1
+agent:
+  model: gpt-6.2-sol
+  thinking_level: low
+  additional_instructions: |
+    You are a grader. Do not change any file in the repository, do not open pull requests
+    and do not create tasks. Only write the output file named in the step.
+triggers:
+  # Placed in the Done stage on purpose: outside Backlog a scheduled run gets no
+  # "call create_task" hint, and it runs without a task (workspace run).
+  - uses: schedule
+    config:
+      cron: "*/15 * * * *" # TEMP for the first live test; final: "30 6 * * *"
+      timezone: "1"
+steps:
+  - name: Collect
+    secrets: [SP_READ_KEY]
+    javascript: |
+      import fs from "node:fs";
+
+      const BASE = "https://superplane.rimthan.army";
+      const F = "dd69b3ee-cd6c-4851-8c68-368fe4ba63ec"; // NEWWO
+      const TITLE = "Score: efficiency v1";
+      const MAX_TASKS = 10;
+      const LOG_BYTES = 40000;
+      const H = { Authorization: `Bearer ${process.env.SP_READ_KEY}` };
+      const get = async (p) => {
+        const r = await fetch(BASE + p, { headers: H });
+        if (!r.ok) throw new Error(`GET ${p}: ${r.status}`);
+        return r.json();
+      };
+      const getText = async (p) => {
+        const r = await fetch(BASE + p, { headers: H });
+        return r.ok ? r.text() : `(log unavailable: ${r.status})`;
+      };
+
+      const { orders } = await get(`/api/v1/factories/${F}/orders`);
+      const { runs } = await get(`/api/v1/factories/${F}/stage-runs`);
+      const byTask = {};
+      for (const r of runs) if (r.workOrderId) (byTask[r.workOrderId] ||= []).push(r);
+
+      fs.mkdirSync("/tmp/self/score-input", { recursive: true });
+      let picked = 0;
+      for (const o of orders) {
+        const taskRuns = (byTask[o.id] || []).filter((r) => r.run.finishedAt);
+        if (!taskRuns.some((r) => r.stageKey === "phase-0")) continue; // never implemented
+        const fingerprint = taskRuns.map((r) => r.run.id).sort().join(",");
+        const { artifacts = [] } = await get(`/api/v1/factories/${F}/orders/${o.id}/artifacts`);
+        const old = artifacts.find((a) => a.data?.title === TITLE);
+        if (old && String(old.data?.body || "").includes(fingerprint)) continue; // unchanged
+        if (picked++ >= MAX_TASKS) break;
+
+        const logs = [];
+        for (const r of taskRuns) {
+          // Only runner components keep logs (runnerCodex, runnerClaudeCode, ...).
+          for (const e of (r.run.executions || []).filter((x) => /^runner/.test(x.componentName || ""))) {
+            const text = await getText(`/api/v1/canvases/${r.run.canvasId}/node-executions/${e.id}/runner-logs`);
+            logs.push({ stage: r.stageName, automation: r.automationName, execution: e.id, text: text.slice(-LOG_BYTES) });
+          }
+        }
+        const metrics = {
+          task: o.key, title: o.title, state: o.state, result: o.result,
+          tokens: Number(o.totalTokens || 0), costCents: Number(o.totalCostCents || 0),
+          durationSeconds: Number(o.totalDurationSeconds || 0),
+          runs: taskRuns.map((r) => ({
+            id: r.run.id, stage: r.stageName, automation: r.automationName, status: r.status,
+            seconds: (Date.parse(r.run.finishedAt) - Date.parse(r.run.createdAt)) / 1000,
+          })),
+          checks: o.checkScores, pullRequests: (o.pullRequests || []).map((p) => ({ url: p.url, state: p.state, mergedAt: p.mergedAt })),
+        };
+        fs.writeFileSync(`/tmp/self/score-input/${o.key}.json`,
+          JSON.stringify({ orderId: o.id, fingerprint, metrics, logs }, null, 1));
+      }
+      console.log(`Prepared ${Math.min(picked, MAX_TASKS)} task(s) for scoring.`);
+
+  - name: Score
+    prompt: |
+      Grade every file in /tmp/self/score-input/ with the rubric in
+      docs/rimthan/scorers/efficiency.md of the repository checkout (usually ./repo; search
+      for the file if it is not there). Each file is one task: deterministic metrics
+      plus the tail of each run log. Judge waste only, as the rubric says.
+      Write a JSON array to /tmp/self/scores.json with one object per task, in the rubric's
+      output format, plus "orderId" and "fingerprint" copied from the input file.
+      If the folder is empty, write [] and stop.
+
+  - name: Publish
+    secrets: [SP_READ_KEY]
+    javascript: |
+      import fs from "node:fs";
+
+      const BASE = "https://superplane.rimthan.army";
+      const F = "dd69b3ee-cd6c-4851-8c68-368fe4ba63ec";
+      const TITLE = "Score: efficiency v1";
+      const H = { Authorization: `Bearer ${process.env.SP_READ_KEY}`, "Content-Type": "application/json" };
+      const post = async (p, body) => {
+        const r = await fetch(BASE + p, { method: "POST", headers: H, body: JSON.stringify(body) });
+        return r;
+      };
+
+      const scores = JSON.parse(fs.readFileSync("/tmp/self/scores.json", "utf8"));
+      for (const s of scores) {
+        const input = JSON.parse(fs.readFileSync(`/tmp/self/score-input/${s.task}.json`, "utf8"));
+        const m = input.metrics;
+        const body = [
+          `**${s.label}** (${s.score}, ${s.score >= 0.5 ? "pass" : "fail"})`,
+          "",
+          s.reason,
+          "",
+          "| Metric | Value |", "|---|---|",
+          `| Tokens | ${m.tokens} |`, `| Cost | ${(m.costCents / 100).toFixed(2)} USD |`,
+          `| Task duration | ${m.durationSeconds} s |`, `| Runs | ${m.runs.length} |`,
+          "",
+          "Evidence: " + (s.evidence || []).join("; "),
+          "",
+          `<!-- fingerprint: ${input.fingerprint} -->`,
+        ].join("\n");
+        const path = `/api/v1/factories/${F}/orders/${input.orderId}/artifacts`;
+        await post(`${path}/remove`, { title: TITLE }); // replace the older grade, 404 is fine
+        const r = await post(path, { type: "TYPE_MARKDOWN", data: { title: TITLE, body } });
+        if (!r.ok) throw new Error(`${s.task}: ${r.status} ${await r.text()}`);
+        console.log(`${s.task}: ${s.label} ${s.score}`);
+      }
