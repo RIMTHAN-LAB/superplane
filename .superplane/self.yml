@@ -1,0 +1,106 @@
+# Rimthan SELF workspace config (self-improvement proposals for NEWWO).
+# Synced by SuperPlane config sync from main. Agents must never edit this file
+# (enforced by the rimthan-self-guard check).
+apiVersion: v2
+kind: Factory
+name: Self improve
+stages:
+  - id: backlog
+    name: Backlog
+    # Proposals wait here until Piotr presses Start.
+    auto_advance: false
+    automations:
+      - id: backlog
+        name: Backlog
+        uses: '@superplane/task-analysis'
+      - id: jira-issues
+        name: Jira issues
+        uses: '@superplane/intake/jira-issues'
+        binding:
+          resource_id: SP
+        with:
+          intake:
+            jira_completion_column: Done
+            labels:
+              - superplane-improve
+  - id: implement
+    name: Implement
+    run: implement
+    auto_advance: true
+    automations:
+      - id: implement
+        name: Implement
+        uses: '@superplane/implement'
+        with:
+          agent:
+            additional_instructions: |
+              This task is a self-improvement proposal for the NEWWO factory. Implement exactly the
+              change the proposal describes, nothing else.
+              You may change only: .superplane/rimthan.yml, docs/rimthan/ (including
+              docs/rimthan/scorers/), skills under .agents/skills/ or .claude/skills/, and the
+              Rimthan section of AGENTS.md.
+              Never change .superplane/self.yml, .superplane/rimthan-automations/self-improve.yml,
+              .github/, Dockerfile, docker-compose files or pkg/. A guard check fails the PR if you do.
+              In the PR description add "Impact" and "Rollback" sections.
+              Always open a ready-for-review pull request, never a draft.
+              Use Conventional Commits messages and sign off every commit (git commit -s).
+            model: gpt-6.2-sol
+  - id: verify
+    name: Verify
+    auto_advance: false
+    automations:
+      - id: address-pr-feedback
+        name: Address PR feedback
+        uses: '@superplane/pr-discussion'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          pr_feedback:
+            address_all_bots: true
+      - id: merge-confidence
+        name: Merge confidence
+        uses: '@superplane/merge-confidence'
+        with:
+          agent:
+            harness: claude-code
+            model: claude-opus-5-5
+          template:
+            publish_pr_check: true
+            results_comment: true
+      - id: pr-checks
+        name: PR checks
+        uses: '@superplane/pr-checks'
+        with:
+          agent:
+            model: gpt-6.2-sol
+          pr_feedback:
+            check_names:
+              - rimthan-build
+              - rimthan-lint
+              - rimthan-self-guard
+      - id: review-request
+        name: Review request
+        uses: '@superplane/review-request'
+        with:
+          agent:
+            harness: claude-code
+            model: claude-opus-5-5
+          template:
+            fallback_reviewer: lebryk
+            merge_confidence:
+              automation: merge-confidence
+              stage: verify
+            publish_pr_check: true
+            publish_review_findings: true
+            review_findings_body: false
+            review_findings_comment: true
+  - id: done
+    name: Done
+    auto_advance: true
+    automations:
+      - id: pr-closure
+        name: PR Closure
+        uses: '@superplane/pr-closure'
+      - id: self-improve
+        name: Self improve
+        uses: rimthan-automations/self-improve.yml
