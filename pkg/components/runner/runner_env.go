@@ -156,20 +156,19 @@ func resolvePlanningRunnerScope(db *gorm.DB, scope *RunnerScope) error {
 }
 
 func resolveScheduleRunnerScope(db *gorm.DB, ctx core.ExecutionContext, scope *RunnerScope) error {
-	scheduled, err := isScheduleAutomationNode(db, scope.CanvasID, ctx.NodeID, false)
+	node, err := models.FindCanvasNode(db, scope.CanvasID, ctx.NodeID)
 	if err != nil {
 		return err
-	}
-	// Generated automations keep the schedule template on the trigger node, not on the runner.
-	if !scheduled && ctx.SourceNodeID != "" && ctx.SourceNodeID != ctx.NodeID {
-		scheduled, _ = isScheduleAutomationNode(db, scope.CanvasID, ctx.SourceNodeID, true)
-	}
-	if !scheduled {
-		return fmt.Errorf("not a schedule automation")
 	}
 	canvas, err := models.FindCanvasWithoutOrgScopeInTransaction(db, scope.CanvasID)
 	if err != nil || canvas.OrganizationID != scope.OrganizationID || canvas.FactoryID == nil {
 		return fmt.Errorf("runner canvas does not match")
+	}
+	// Generated automations keep the schedule template on the trigger node, not on the
+	// runner. The schedule trigger rewrites its stored metadata on every tick, so read
+	// the template from the published version.
+	if !isScheduleAutomationTemplate(node.Metadata.Data()) && !publishedScheduleTrigger(db, canvas, ctx.SourceNodeID, ctx.NodeID) {
+		return fmt.Errorf("not a schedule automation")
 	}
 	scope.Flow = RunnerFlowSchedule
 	scope.FactoryID = *canvas.FactoryID
@@ -177,18 +176,29 @@ func resolveScheduleRunnerScope(db *gorm.DB, ctx core.ExecutionContext, scope *R
 	return nil
 }
 
-func isScheduleAutomationNode(db *gorm.DB, canvasID uuid.UUID, nodeID string, trigger bool) (bool, error) {
-	node, err := models.FindCanvasNode(db, canvasID, nodeID)
-	if err != nil {
-		return false, err
-	}
-	if trigger && node.Type != models.NodeTypeTrigger {
-		return false, nil
-	}
-	template, _ := node.Metadata.Data()[models.FactoryAppTemplateMetadataKey].(map[string]any)
+func isScheduleAutomationTemplate(metadata map[string]any) bool {
+	template, _ := metadata[models.FactoryAppTemplateMetadataKey].(map[string]any)
 	mode, _ := template["startMode"].(string)
 	id, _ := template["id"].(string)
-	return id == models.FactoryAppTemplateCustomAutomationID && mode == "scheduled", nil
+	return id == models.FactoryAppTemplateCustomAutomationID && mode == "scheduled"
+}
+
+// publishedScheduleTrigger reports whether the live version has the source node as a
+// scheduled custom-automation trigger wired to the runner.
+func publishedScheduleTrigger(db *gorm.DB, canvas *models.Canvas, sourceNodeID, runnerNodeID string) bool {
+	if sourceNodeID == "" || sourceNodeID == runnerNodeID || canvas.LiveVersionID == nil {
+		return false
+	}
+	version, err := models.FindCanvasVersionInTransaction(db, canvas.ID, *canvas.LiveVersionID)
+	if err != nil {
+		return false
+	}
+	wired := slices.ContainsFunc(version.Edges, func(edge models.Edge) bool {
+		return edge.SourceID == sourceNodeID && edge.TargetID == runnerNodeID
+	})
+	return wired && slices.ContainsFunc(version.Nodes, func(node models.Node) bool {
+		return node.ID == sourceNodeID && node.Type == models.NodeTypeTrigger && isScheduleAutomationTemplate(node.Metadata)
+	})
 }
 
 func resolveTaskRunnerScope(db *gorm.DB, scope *RunnerScope) error {
