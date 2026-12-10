@@ -1,0 +1,16 @@
+---
+title: "CLIProxyAPI"
+---
+
+Share Codex and Claude subscription accounts through a CLIProxyAPI proxy
+
+## Instructions
+
+Connect a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) proxy that runs the openbot-pool scheduler plugin.
+
+- **Management URL**: the proxy address, such as `https://proxy.example.com`.
+- **Management key**: the proxy's management secret (`remote-management.secret-key`).
+- **Strategy**: **Fill first** uses one account until it is near its limit, then the next one. **Spread** shares the load across accounts.
+
+Add and sign in accounts in the proxy itself. To send agents through the proxy, set its address as the **Base URL** of the OpenAI or Claude integration.
+
