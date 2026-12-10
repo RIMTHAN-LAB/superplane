@@ -102,24 +102,28 @@ func TestScheduleTriggerGrantsRunnerTokenToItsRunner(t *testing.T) {
 	db := database.DB(t.Context())
 	factory, err := models.CreateFactory(db, r.Organization.ID, support.RandomName("factory"), "", "")
 	require.NoError(t, err)
-	canvas, _ := support.CreateCanvas(t, r.Organization.ID, r.User, []models.CanvasNode{
-		{NodeID: "schedule", Name: "Schedule", Type: models.NodeTypeTrigger},
-		{NodeID: "decoy", Name: "Decoy", Type: models.NodeTypeComponent},
-		{NodeID: "agent", Name: "Run automation", Type: models.NodeTypeComponent},
-	}, nil)
-	require.NoError(t, db.Model(canvas).Update("factory_id", factory.ID).Error)
+	// Like a generated automation: only the triggers carry the schedule template.
 	scheduled := datatypes.NewJSONType(map[string]any{
 		models.FactoryAppTemplateMetadataKey: map[string]any{
 			"id":        models.FactoryAppTemplateCustomAutomationID,
 			"startMode": "scheduled",
 		},
 	})
-	for _, nodeID := range []string{"schedule", "decoy"} {
-		node, err := models.FindCanvasNode(db, canvas.ID, nodeID)
-		require.NoError(t, err)
-		node.Metadata = scheduled
-		require.NoError(t, db.Save(node).Error)
-	}
+	canvas, _ := support.CreateCanvas(t, r.Organization.ID, r.User, []models.CanvasNode{
+		{NodeID: "schedule", Name: "Schedule", Type: models.NodeTypeTrigger, Metadata: scheduled},
+		{NodeID: "unwired", Name: "Other schedule", Type: models.NodeTypeTrigger, Metadata: scheduled},
+		{NodeID: "decoy", Name: "Decoy", Type: models.NodeTypeComponent, Metadata: scheduled},
+		{NodeID: "agent", Name: "Run automation", Type: models.NodeTypeComponent},
+	}, []models.Edge{
+		{SourceID: "schedule", TargetID: "agent", Channel: "default"},
+		{SourceID: "decoy", TargetID: "agent", Channel: "default"},
+	})
+	require.NoError(t, db.Model(canvas).Update("factory_id", factory.ID).Error)
+	// The schedule trigger replaces its stored metadata on every tick.
+	trigger, err := models.FindCanvasNode(db, canvas.ID, "schedule")
+	require.NoError(t, err)
+	require.NoError(t, db.Model(trigger).Update("metadata", map[string]any{"nextTrigger": "2026-12-10T19:00:00Z"}).Error)
+
 	event := support.EmitCanvasEventForNode(t, canvas.ID, "schedule", "default", nil)
 	run, err := models.FindOrCreateCanvasRunForRootEventInTransaction(db, event)
 	require.NoError(t, err)
@@ -132,6 +136,8 @@ func TestScheduleTriggerGrantsRunnerTokenToItsRunner(t *testing.T) {
 	assert.Empty(t, runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60)), "no source node")
 	ctx.SourceNodeID = "decoy"
 	assert.Empty(t, runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60)), "source is not a trigger")
+	ctx.SourceNodeID = "unwired"
+	assert.Empty(t, runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60)), "trigger is not wired to the runner")
 	ctx.SourceNodeID = "schedule"
 	token := runnerTokenFrom(runner.AttachRunnerEnv(ctx, nil, 60))
 	require.NotEmpty(t, token)
