@@ -121,6 +121,12 @@ func isWorkspaceAgentComponent(name string) bool {
 	}
 }
 
+// An agent with a selected harness keeps its connection when the workspace agent changes.
+func followsWorkspaceAgent(node models.Node) bool {
+	_, selected := node.Configuration[models.AutomationRequestedHarnessKey]
+	return !selected && isWorkspaceAgentComponent(node.ComponentName())
+}
+
 func rewriteWorkspaceAgentNode(node *models.Node, rewrite workspaceAgentRewrite) bool {
 	if node == nil || !isWorkspaceAgentComponent(node.ComponentName()) {
 		return false
@@ -205,7 +211,7 @@ func rewriteCanvasAgents(
 	rewritten := make([]models.Node, 0)
 	for i := range nodes {
 		node := &nodes[i]
-		if !isWorkspaceAgentComponent(node.ComponentName()) {
+		if !followsWorkspaceAgent(*node) {
 			continue
 		}
 		_, marked := node.Configuration[models.AutomationRequestedModelKey]
@@ -702,7 +708,7 @@ func validateWorkspaceAutomationModels(tx *gorm.DB, factory *models.Factory, own
 		}
 		seen := map[string]bool{}
 		for _, node := range version.Nodes {
-			if !isWorkspaceAgentComponent(node.ComponentName()) {
+			if !followsWorkspaceAgent(node) {
 				continue
 			}
 			if _, marked := node.Configuration[models.AutomationRequestedModelKey]; !marked && models.FactoryAppTemplateID(version.Nodes) == "" {

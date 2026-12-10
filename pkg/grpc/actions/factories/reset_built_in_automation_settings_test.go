@@ -948,6 +948,34 @@ func TestResetPreservesRunnerProviderAndCredentials(t *testing.T) {
 	}
 }
 
+func TestResetKeepsSelectedHarnessOnSubscriptionWorkspace(t *testing.T) {
+	r, factory := resetTestFactory(t)
+	db := database.DB(t.Context())
+	integration, err := models.CreateIntegration(uuid.New(), r.Organization.ID, "claude", "selected-agent", nil)
+	require.NoError(t, err)
+	credentials := map[string]any{"source": "integration", "integration": map[string]any{"name": integration.InstallationName}}
+	canvas := resetTestTemplate(t, r, factory, "line-implementation", models.ProviderGitHub, func(doc *yaml.Canvas) {
+		agent := findYAMLNode(t, doc, implementationAgentNodeID)
+		agent.Component = "runnerClaudeCode"
+		agent.Configuration["credentials"] = credentials
+		agent.Configuration["model"] = "claude-sonnet-4-6"
+		agent.Configuration[models.AutomationRequestedHarnessKey] = "claude-code"
+	})
+	subscription := true
+	owner := r.User.String()
+	require.NoError(t, factory.UpdateOnboarding(db, models.FactoryOnboardingPatch{CodexSubscription: &subscription, CodexDefaultOwnerID: &owner}))
+	connection, err := models.CreateCodexConnection(db, r.Organization.ID, r.User, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.Model(connection).Updates(map[string]any{"status": models.CodexConnectionStatusReady, "credential_version": 1, "bundle_ciphertext": []byte("bundle")}).Error)
+
+	require.NoError(t, resetTestOrganization(t, r))
+	node := findIntakeNode(resetTestLiveVersion(t, canvas).Nodes, implementationAgentNodeID)
+	require.NotNil(t, node)
+	assert.Equal(t, "runnerClaudeCode", node.ComponentName())
+	assert.Equal(t, credentials, node.Configuration["credentials"])
+	assert.Equal(t, "claude-code", node.Configuration[models.AutomationRequestedHarnessKey])
+}
+
 func TestResetPlannerKeepsSettingsWhenGeneratedIDsChange(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

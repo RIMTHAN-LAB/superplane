@@ -17,7 +17,7 @@ import (
 // reset_built_in_automation_settings_test.go. Saving an option in the canvas
 // does not make it survive admin reset automatically.
 var factoryAgentSettingFields = []string{
-	"model", models.AutomationRequestedModelKey, "thinkingLevel", "hostedProvider", "credentials", "llmProvider",
+	"model", models.AutomationRequestedModelKey, models.AutomationRequestedHarnessKey, "thinkingLevel", "hostedProvider", "credentials", "llmProvider",
 	"machineType", "executionTimeoutSeconds", "workingDirectory", "maxTurns",
 	"includeVisualEvidence", "disabledAgentResourceIds", "disabledAgentResourceTools",
 	"enabledAgentResourceTools", "skipSetupCommands", "skipRepositoryCheckout", "environmentFrom",
@@ -73,7 +73,7 @@ func (s *factoryAgentSettings) configure(node yaml.Node) yaml.Node {
 	// Subscription credentials come from the workspace source. An admin reset
 	// must not restore a retired hosted or BYOK source from saved node options.
 	credentials, _ := node.Configuration["credentials"].(map[string]any)
-	if node.Component == "runnerCodex" && credentials["source"] == "subscription" {
+	if _, selected := s.configuration[models.AutomationRequestedHarnessKey]; !selected && node.Component == "runnerCodex" && credentials["source"] == "subscription" {
 		s = s.forCodexSubscription()
 	}
 	if s.component != "" && node.Component != s.component {

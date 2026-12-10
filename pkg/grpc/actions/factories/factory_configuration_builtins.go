@@ -97,8 +97,8 @@ func preserveDiscussionAgentConnections(live *models.CanvasVersion, document *ya
 	for i := range document.Spec.Nodes {
 		node := &document.Spec.Nodes[i]
 		saved := branches[node.ID]
-		if saved == nil {
-			continue
+		if saved == nil || saved.configuration[models.AutomationRequestedHarnessKey] != nil || node.Configuration[models.AutomationRequestedHarnessKey] != nil {
+			continue // A selected harness uses one connection for every branch.
 		}
 		node.Component = saved.component
 		for _, field := range []string{"credentials", "llmProvider", "hostedProvider"} {
@@ -172,6 +172,9 @@ func exportFactoryConfigurationBuiltIn(version *models.CanvasVersion, templateID
 	}
 	if len(agents) > 0 {
 		exportFactoryConfigurationRunnerSettings(logical, agents)
+		if harness := configString(agents[0].Configuration, models.AutomationRequestedHarnessKey); harness != "" {
+			logical["harness"] = harness
+		}
 	}
 	if err := exportFactoryConfigurationPublicSettings(version, templateID, settings); err != nil {
 		return nil, err
@@ -247,6 +250,9 @@ func copyFactoryConfigurationBuiltIn(version, defaults *models.CanvasVersion, te
 		}
 		for _, agent := range agents {
 			for field, value := range fields {
+				if field == "harness" {
+					continue // Preparation selects the harness before the graph is built.
+				}
 				if err := applyFactoryConfigurationAgentField(agent, field, value); err != nil {
 					return nil, nil, prefixFactoryConfigurationSettingError("agent.", err)
 				}
