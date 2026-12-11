@@ -8,7 +8,7 @@ http:
 fleets:
   - id: e1-large-amd64
     provider: cube
-    runnerVersion: v0.3.0
+    runnerVersion: v0.4.0
     warmCapacity: 1
     maxCapacity: 5
     spec:
@@ -20,7 +20,7 @@ fleets:
       capabilities: []
     cube:
       apiUrl: http://172.20.80.30:13000
-      templateId: tpl-c16df234cd7f428284239e07
+      templateId: tpl-53a6ec28be894476aa9625ac
       architecture: amd64
       runnerApiUrl: https://superplane.rimthan.army
       proxyNodeIp: 172.20.80.30

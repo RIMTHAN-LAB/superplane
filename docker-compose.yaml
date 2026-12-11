@@ -31,7 +31,7 @@ services:
         fleets:
           - id: e1-large-amd64
             provider: cube
-            runnerVersion: v0.3.0
+            runnerVersion: v0.4.0
             warmCapacity: 1
             maxCapacity: 5
             spec:
@@ -43,7 +43,7 @@ services:
               capabilities: []
             cube:
               apiUrl: http://172.20.80.30:13000
-              templateId: tpl-c16df234cd7f428284239e07
+              templateId: tpl-53a6ec28be894476aa9625ac
               architecture: amd64
               runnerApiUrl: https://superplane.rimthan.army
               proxyNodeIp: 172.20.80.30
@@ -146,7 +146,7 @@ services:
       START_RUNNER_CLEANUP_WORKER: "yes"
       START_RUNNER_TASK_SCHEDULER: "yes"
       RUNNER_ACTIVE_LOG_FS_PATH: /var/lib/superplane/runner-active-logs
-      RUNNER_STABLE_VERSION: v0.3.0
+      RUNNER_STABLE_VERSION: v0.4.0
       SUPERPLANE_RUNNER_MAX_CAPACITY: ${SUPERPLANE_RUNNER_MAX_CAPACITY:-5}
       SUPERPLANE_RUNNER_WARM_CAPACITY: ${SUPERPLANE_RUNNER_WARM_CAPACITY:-1}
 
